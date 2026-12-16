@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../models/todo_filter_option.dart';
+
 class TodoFilter extends StatelessWidget {
-  final String selectedFilter;
-  final ValueChanged<String> onFilterChanged;
+  final TodoFilterOption selectedFilter;
+  final ValueChanged<TodoFilterOption> onFilterChanged;
 
   const TodoFilter({
     super.key,
@@ -13,23 +15,15 @@ class TodoFilter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 4,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
         children: [
           const Icon(Icons.filter_list),
           const SizedBox(width: 8),
-          const Text(
-            'Filter:',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          const Text('Filter:', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(width: 8),
           Expanded(
-            child: DropdownButtonFormField<String>(
+            child: DropdownButtonFormField<TodoFilterOption>(
               initialValue: selectedFilter,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -39,32 +33,14 @@ class TodoFilter extends StatelessWidget {
                   vertical: 8,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(
-                  value: 'All',
-                  child: Text('All'),
-                ),
-                DropdownMenuItem(
-                  value: 'Pending',
-                  child: Text('Pending'),
-                ),
-                DropdownMenuItem(
-                  value: 'Completed',
-                  child: Text('Completed'),
-                ),
-                DropdownMenuItem(
-                  value: 'High Priority',
-                  child: Text('High Priority'),
-                ),
-                DropdownMenuItem(
-                  value: 'Medium Priority',
-                  child: Text('Medium Priority'),
-                ),
-                DropdownMenuItem(
-                  value: 'Low Priority',
-                  child: Text('Low Priority'),
-                ),
-              ],
+              items: TodoFilterOption.values
+                  .map(
+                    (filter) => DropdownMenuItem(
+                      value: filter,
+                      child: Text(filter.label),
+                    ),
+                  )
+                  .toList(),
               onChanged: (value) {
                 if (value != null) {
                   onFilterChanged(value);

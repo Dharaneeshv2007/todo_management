@@ -1,17 +1,20 @@
-# todo_mvp
+# Todo MVP
 
-A new Flutter project.
+Flutter todo management app with in-memory task data.
 
-## Getting Started
+## Architecture
 
-This project is a starting point for a Flutter application.
+- `lib/models/` contains immutable task models and typed priority, category,
+  filter, and sort values.
+- `lib/controllers/` owns task state and CRUD operations.
+- `lib/repositories/` separates the repository contract from the in-memory
+  implementation.
+- `lib/services/` contains searching, filtering, and sorting behavior.
+- `lib/screens/` and `lib/widgets/` contain app screens and reusable UI.
 
-A few resources to get you started if this is your first Flutter project:
+Tasks exist only in memory and are cleared when the app process ends. A
+permanent repository can be added later by implementing `TodoRepository`.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Validation
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Run `flutter analyze` and `flutter test` from this directory.

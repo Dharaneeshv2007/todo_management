@@ -1,45 +1,50 @@
-class Todo {
-  final String id;
-  String title;
-  String description;
-  bool completed;
-  String priority;
-  String category;
-  DateTime? dueDate;
+import 'todo_category.dart';
+import 'todo_priority.dart';
 
+class Todo {
   Todo({
     required this.id,
-    required this.title,
-    required this.description,
+    required String title,
+    required String description,
     this.completed = false,
     required this.priority,
     required this.category,
     this.dueDate,
-  });
-
-  Map<String, dynamic> toMap() {
-    return {
-      'id': id,
-      'title': title,
-      'description': description,
-      'completed': completed,
-      'priority': priority,
-      'category': category,
-      'dueDate': dueDate?.toIso8601String(),
-    };
+  }) : title = title.trim(),
+       description = description.trim() {
+    if (id.trim().isEmpty) {
+      throw ArgumentError.value(id, 'id', 'Todo ID cannot be empty.');
+    }
+    if (this.title.isEmpty) {
+      throw ArgumentError.value(title, 'title', 'Todo title cannot be empty.');
+    }
   }
 
-  factory Todo.fromMap(Map<String, dynamic> map) {
+  final String id;
+  final String title;
+  final String description;
+  final bool completed;
+  final TodoPriority priority;
+  final TodoCategory category;
+  final DateTime? dueDate;
+
+  Todo copyWith({
+    String? title,
+    String? description,
+    bool? completed,
+    TodoPriority? priority,
+    TodoCategory? category,
+    DateTime? dueDate,
+    bool clearDueDate = false,
+  }) {
     return Todo(
-      id: map['id'],
-      title: map['title'],
-      description: map['description'],
-      completed: map['completed'] ?? false,
-      priority: map['priority'],
-      category: map['category'],
-      dueDate: map['dueDate'] != null
-          ? DateTime.parse(map['dueDate'])
-          : null,
+      id: id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      completed: completed ?? this.completed,
+      priority: priority ?? this.priority,
+      category: category ?? this.category,
+      dueDate: clearDueDate ? null : dueDate ?? this.dueDate,
     );
   }
 }

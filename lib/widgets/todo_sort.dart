@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../models/todo_sort_option.dart';
+
 class TodoSort extends StatelessWidget {
-  final String selectedSort;
-  final ValueChanged<String> onSortChanged;
+  final TodoSortOption selectedSort;
+  final ValueChanged<TodoSortOption> onSortChanged;
 
   const TodoSort({
     super.key,
@@ -13,23 +15,15 @@ class TodoSort extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 4,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Row(
         children: [
           const Icon(Icons.sort),
           const SizedBox(width: 8),
-          const Text(
-            'Sort:',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-            ),
-          ),
+          const Text('Sort:', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(width: 8),
           Expanded(
-            child: DropdownButtonFormField<String>(
+            child: DropdownButtonFormField<TodoSortOption>(
               initialValue: selectedSort,
               isExpanded: true,
               decoration: const InputDecoration(
@@ -39,28 +33,12 @@ class TodoSort extends StatelessWidget {
                   vertical: 8,
                 ),
               ),
-              items: const [
-                DropdownMenuItem(
-                  value: 'Default',
-                  child: Text('Default'),
-                ),
-                DropdownMenuItem(
-                  value: 'Priority: High → Low',
-                  child: Text('Priority: High → Low'),
-                ),
-                DropdownMenuItem(
-                  value: 'Priority: Low → High',
-                  child: Text('Priority: Low → High'),
-                ),
-                DropdownMenuItem(
-                  value: 'Due Date: Earliest',
-                  child: Text('Due Date: Earliest'),
-                ),
-                DropdownMenuItem(
-                  value: 'Due Date: Latest',
-                  child: Text('Due Date: Latest'),
-                ),
-              ],
+              items: TodoSortOption.values
+                  .map(
+                    (sort) =>
+                        DropdownMenuItem(value: sort, child: Text(sort.label)),
+                  )
+                  .toList(),
               onChanged: (value) {
                 if (value != null) {
                   onSortChanged(value);

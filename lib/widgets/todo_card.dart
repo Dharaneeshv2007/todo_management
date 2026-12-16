@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../models/todo.dart';
 
 class TodoCard extends StatelessWidget {
@@ -18,15 +19,9 @@ class TodoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Card(
-      margin: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 6,
-      ),
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: ListTile(
-        leading: Checkbox(
-          value: todo.completed,
-          onChanged: onCompleted,
-        ),
+        leading: Checkbox(value: todo.completed, onChanged: onCompleted),
 
         title: Text(
           todo.title,
@@ -56,19 +51,16 @@ class TodoCard extends StatelessWidget {
 
             Row(
               children: [
-                if (todo.priority.isNotEmpty)
-                  Chip(
-                    label: Text(todo.priority),
-                    visualDensity: VisualDensity.compact,
-                  ),
+                Chip(
+                  label: Text(todo.priority.label),
+                  visualDensity: VisualDensity.compact,
+                ),
 
-                if (todo.category.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  Chip(
-                    label: Text(todo.category),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
+                const SizedBox(width: 6),
+                Chip(
+                  label: Text(todo.category.label),
+                  visualDensity: VisualDensity.compact,
+                ),
               ],
             ),
 
@@ -78,7 +70,8 @@ class TodoCard extends StatelessWidget {
                 child: Text(
                   'Due: ${todo.dueDate!.day}/${todo.dueDate!.month}/${todo.dueDate!.year}',
                   style: TextStyle(
-                    color: todo.dueDate!.isBefore(DateTime.now()) &&
+                    color:
+                        todo.dueDate!.isBefore(DateTime.now()) &&
                             !todo.completed
                         ? Colors.red
                         : null,
