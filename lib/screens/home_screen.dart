@@ -55,6 +55,47 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _quickAddTodo() async {
+    final titleController = TextEditingController();
+    final title = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Quick task'),
+        content: TextField(
+          controller: titleController,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(hintText: 'Task title'),
+          onSubmitted: (value) {
+            if (value.trim().isNotEmpty) {
+              Navigator.pop(context, value);
+            }
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (titleController.text.trim().isNotEmpty) {
+                Navigator.pop(context, titleController.text);
+              }
+            },
+            child: const Text('Add task'),
+          ),
+        ],
+      ),
+    );
+    titleController.dispose();
+    if (title != null && mounted) {
+      await _runMutation(() async {
+        await _controller.createQuickTask(title);
+      });
+    }
+  }
+
   Future<void> _editTodo(Todo todo) async {
     final input = await Navigator.push<TodoInput>(
       context,
@@ -70,13 +111,132 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       await mutation();
     } on TodoRepositoryException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      _showMessage(error.message);
+    } on ArgumentError catch (error) {
+      _showMessage(error.message?.toString() ?? 'Invalid task operation.');
     }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _confirmDelete(Todo todo) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete task?'),
+        content: Text('"${todo.title}" will move to recently deleted tasks.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    await _runMutation(() => _controller.deleteTodo(todo.id));
+    if (!mounted ||
+        !_controller.deletedTodos.any((item) => item.id == todo.id)) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Task deleted'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () => _runMutation(() async {
+            await _controller.undoDeletion();
+          }),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleTaskAction(Todo todo, TodoCardAction action) async {
+    switch (action) {
+      case TodoCardAction.duplicate:
+        await _runMutation(() async {
+          await _controller.duplicateTask(todo.id);
+        });
+      case TodoCardAction.reschedule:
+        final now = DateTime.now();
+        final dueDate = await showDatePicker(
+          context: context,
+          initialDate: todo.dueDate ?? now,
+          firstDate: DateTime(1900),
+          lastDate: DateTime(2100),
+        );
+        if (dueDate != null && mounted) {
+          await _runMutation(
+            () => _controller.quickReschedule(todo.id, dueDate),
+          );
+        }
+      case TodoCardAction.addNote:
+        await _addNote(todo);
+      case TodoCardAction.important:
+        await _runMutation(
+          () => _controller.setImportant(todo.id, !todo.isImportant),
+        );
+      case TodoCardAction.favourite:
+        await _runMutation(
+          () => _controller.setFavourite(todo.id, !todo.isFavourite),
+        );
+      case TodoCardAction.pin:
+        await _runMutation(
+          () => _controller.setPinned(todo.id, !todo.isPinned),
+        );
+      case TodoCardAction.delete:
+        await _confirmDelete(todo);
+    }
+  }
+
+  Future<void> _addNote(Todo todo) async {
+    final noteController = TextEditingController();
+    final note = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Add task note'),
+        content: TextField(
+          controller: noteController,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Write a note'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, noteController.text),
+            child: const Text('Add note'),
+          ),
+        ],
+      ),
+    );
+    noteController.dispose();
+    if (note != null && mounted) {
+      await _runMutation(() => _controller.addNote(todo.id, note));
+    }
+  }
+
+  Future<void> _restoreTask(String id) async {
+    await _runMutation(() async {
+      await _controller.restoreDeletedTask(id);
+    });
   }
 
   @override
@@ -89,10 +249,70 @@ class _HomeScreenState extends State<HomeScreen> {
         final hasSearch = _controller.searchQuery.trim().isNotEmpty;
 
         return Scaffold(
-          appBar: AppBar(title: const Text('My Todos')),
+          appBar: AppBar(
+            title: const Text('My Todos'),
+            actions: [
+              IconButton(
+                tooltip: 'Quick task',
+                onPressed: _quickAddTodo,
+                icon: const Icon(Icons.flash_on),
+              ),
+            ],
+          ),
           body: Column(
             children: [
               TodoStats(todos: todos),
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    _TaskViewChip(
+                      label: 'Overdue',
+                      count: _controller.overdueTodos.length,
+                      selected: _controller.filter == TodoFilterOption.overdue,
+                      onTap: () => _controller.setFilter(
+                        _controller.filter == TodoFilterOption.overdue
+                            ? TodoFilterOption.all
+                            : TodoFilterOption.overdue,
+                      ),
+                    ),
+                    _TaskViewChip(
+                      label: 'Due today',
+                      count: _controller.dueTodayTodos.length,
+                      selected: _controller.filter == TodoFilterOption.dueToday,
+                      onTap: () => _controller.setFilter(
+                        _controller.filter == TodoFilterOption.dueToday
+                            ? TodoFilterOption.all
+                            : TodoFilterOption.dueToday,
+                      ),
+                    ),
+                    _TaskViewChip(
+                      label: 'Upcoming',
+                      count: _controller.upcomingTodos.length,
+                      selected: _controller.filter == TodoFilterOption.upcoming,
+                      onTap: () => _controller.setFilter(
+                        _controller.filter == TodoFilterOption.upcoming
+                            ? TodoFilterOption.all
+                            : TodoFilterOption.upcoming,
+                      ),
+                    ),
+                    _TaskViewChip(
+                      label: 'Recently modified',
+                      count: _controller.recentlyModifiedTodos.length,
+                      selected:
+                          _controller.filter ==
+                          TodoFilterOption.recentlyModified,
+                      onTap: () => _controller.setFilter(
+                        _controller.filter == TodoFilterOption.recentlyModified
+                            ? TodoFilterOption.all
+                            : TodoFilterOption.recentlyModified,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               TodoSearch(
                 controller: _searchController,
                 onChanged: _controller.setSearchQuery,
@@ -119,7 +339,7 @@ class _HomeScreenState extends State<HomeScreen> {
               Expanded(
                 child: _controller.isLoading && todos.isEmpty
                     ? const Center(child: CircularProgressIndicator())
-                    : visibleTodos.isEmpty
+                    : visibleTodos.isEmpty && _controller.deletedTodos.isEmpty
                     ? EmptyState(
                         title: hasSearch
                             ? 'No Matching Todos'
@@ -130,26 +350,60 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? 'Try a different search.'
                             : 'Add a new todo to get started.',
                       )
-                    : ListView.builder(
-                        itemCount: visibleTodos.length,
-                        itemBuilder: (context, index) {
-                          final todo = visibleTodos[index];
-                          return TodoCard(
-                            todo: todo,
-                            onTap: () => _editTodo(todo),
-                            onDelete: () => _runMutation(
-                              () => _controller.deleteTodo(todo.id),
+                    : ListView(
+                        children: [
+                          if (visibleTodos.isEmpty)
+                            const SizedBox(
+                              height: 220,
+                              child: EmptyState(
+                                title: 'No matching tasks',
+                                message: 'Try a different search or filter.',
+                              ),
                             ),
-                            onCompleted: (value) {
-                              if (value != null) {
-                                _runMutation(
-                                  () =>
-                                      _controller.setCompleted(todo.id, value),
-                                );
-                              }
-                            },
-                          );
-                        },
+                          ...visibleTodos.map(
+                            (todo) => TodoCard(
+                              todo: todo,
+                              onTap: () => _editTodo(todo),
+                              onDelete: () => _confirmDelete(todo),
+                              onAction: (action) =>
+                                  _handleTaskAction(todo, action),
+                              onPriorityChanged: (priority) => _runMutation(
+                                () => _controller.changePriority(
+                                  todo.id,
+                                  priority,
+                                ),
+                              ),
+                              onCompleted: (value) {
+                                if (value != null) {
+                                  _runMutation(
+                                    () => _controller.setCompleted(
+                                      todo.id,
+                                      value,
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          if (_controller.deletedTodos.isNotEmpty)
+                            ExpansionTile(
+                              title: Text(
+                                'Recently deleted (${_controller.deletedTodos.length})',
+                              ),
+                              children: _controller.deletedTodos
+                                  .map(
+                                    (todo) => ListTile(
+                                      leading: const Icon(Icons.delete_outline),
+                                      title: Text(todo.title),
+                                      trailing: TextButton(
+                                        onPressed: () => _restoreTask(todo.id),
+                                        child: const Text('Restore'),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                        ],
                       ),
               ),
             ],
@@ -158,8 +412,35 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: _addTodo,
             child: const Icon(Icons.add),
           ),
+          floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
         );
       },
+    );
+  }
+}
+
+class _TaskViewChip extends StatelessWidget {
+  const _TaskViewChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: FilterChip(
+        label: Text('$label ($count)'),
+        selected: selected,
+        onSelected: (_) => onTap(),
+      ),
     );
   }
 }

@@ -3,7 +3,12 @@ import 'todo_repository.dart';
 
 class InMemoryTodoRepository implements TodoRepository {
   InMemoryTodoRepository({List<Todo> initialTodos = const []})
-    : _todos = List<Todo>.of(initialTodos);
+    : _todos = List<Todo>.of(initialTodos) {
+    final ids = _todos.map((todo) => todo.id).toSet();
+    if (ids.length != _todos.length) {
+      throw const TodoRepositoryException('Task IDs must be unique.');
+    }
+  }
 
   final List<Todo> _todos;
 

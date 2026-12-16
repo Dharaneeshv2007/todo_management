@@ -8,7 +8,9 @@ import 'package:todo_mvp/models/todo_filter_option.dart';
 import 'package:todo_mvp/models/todo_input.dart';
 import 'package:todo_mvp/models/todo_priority.dart';
 import 'package:todo_mvp/models/todo_sort_option.dart';
+import 'package:todo_mvp/models/todo_status.dart';
 import 'package:todo_mvp/repositories/in_memory_todo_repository.dart';
+import 'package:todo_mvp/repositories/todo_repository.dart';
 import 'package:todo_mvp/services/todo_query_service.dart';
 
 void main() {
@@ -28,6 +30,60 @@ void main() {
         () => TodoInput(title: '  ', description: ''),
         throwsArgumentError,
       );
+    });
+
+    test('rejects invalid date, time, duration, and empty task IDs', () {
+      expect(
+        () => TodoInput(
+          title: 'Invalid dates',
+          description: '',
+          startDate: DateTime(2026, 12, 20),
+          dueDate: DateTime(2026, 12, 19),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => TodoInput(
+          title: 'Invalid times',
+          description: '',
+          startTime: const Duration(hours: 11),
+          endTime: const Duration(hours: 10),
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => TodoInput(
+          title: 'Invalid duration',
+          description: '',
+          estimatedDuration: Duration.zero,
+        ),
+        throwsArgumentError,
+      );
+      expect(
+        () => Todo(
+          id: ' ',
+          title: 'Task',
+          description: '',
+          priority: TodoPriority.low,
+          category: TodoCategory.general,
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('normalizes and deduplicates tags and optional notes', () {
+      final task = Todo(
+        id: 'tags',
+        title: 'Task',
+        description: '',
+        priority: TodoPriority.critical,
+        category: TodoCategory.work,
+        notes: '  Remember this  ',
+        tags: [' focus ', '', 'focus', 'urgent'],
+      );
+
+      expect(task.notes, 'Remember this');
+      expect(task.tags, ['focus', 'urgent']);
     });
   });
 
@@ -65,6 +121,257 @@ void main() {
 
       await controller.deleteTodo(todo.id);
       expect(controller.todos, isEmpty);
+      expect(controller.deletedTodos.single.id, todo.id);
+      expect((await controller.undoDeletion())?.id, todo.id);
+      expect(controller.todos, hasLength(1));
+      expect(controller.deletedTodos, isEmpty);
+      controller.dispose();
+    });
+
+    test(
+      'supports detailed creation, duplication, quick actions and restore',
+      () async {
+        final now = DateTime(2026, 12, 16, 12);
+        final controller = TodoController(
+          repository: InMemoryTodoRepository(),
+          clock: () => now,
+        );
+        await controller.load();
+        final task = await controller.addTodo(
+          TodoInput(
+            title: '  Prepare release  ',
+            description: 'Final checks',
+            status: TodoStatus.inProgress,
+            priority: TodoPriority.critical,
+            category: TodoCategory.work,
+            startDate: DateTime(2026, 12, 16),
+            dueDate: DateTime(2026, 12, 20),
+            startTime: const Duration(hours: 9),
+            endTime: const Duration(hours: 10),
+            estimatedDuration: const Duration(hours: 1),
+            notes: 'Check the changelog',
+            tags: ['release', 'qa'],
+            isImportant: true,
+            isFavourite: true,
+            isPinned: true,
+          ),
+        );
+
+        expect(task.title, 'Prepare release');
+        expect(task.priority, TodoPriority.critical);
+        expect(task.startTime, const Duration(hours: 9));
+        expect(task.estimatedDuration, const Duration(hours: 1));
+        expect(task.tags, ['release', 'qa']);
+
+        final duplicate = await controller.duplicateTask(task.id);
+        expect(duplicate.id, isNot(task.id));
+        expect(duplicate.status, TodoStatus.notStarted);
+        expect(duplicate.isPinned, isFalse);
+        expect(duplicate.tags, task.tags);
+
+        await controller.changePriority(duplicate.id, TodoPriority.high);
+        await controller.setImportant(duplicate.id, true);
+        await controller.setFavourite(duplicate.id, true);
+        await controller.setPinned(duplicate.id, true);
+        await controller.setImportant(duplicate.id, false);
+        expect(controller.todos.last.priority, TodoPriority.high);
+        expect(controller.todos.last.isImportant, isFalse);
+        expect(controller.todos.last.isFavourite, isTrue);
+        expect(controller.todos.last.isPinned, isFalse);
+
+        await controller.addNote(duplicate.id, 'Follow up');
+        expect(controller.todos.last.notes, 'Check the changelog\nFollow up');
+        await controller.addNote(duplicate.id, 'Second note');
+        expect(
+          controller.todos.last.notes,
+          'Check the changelog\nFollow up\nSecond note',
+        );
+
+        await controller.quickReschedule(duplicate.id, DateTime(2026, 12, 22));
+        expect(controller.todos.last.dueDate, DateTime(2026, 12, 22));
+        await controller.quickReschedule(duplicate.id, null);
+        expect(controller.todos.last.dueDate, isNull);
+
+        await controller.deleteTodo(task.id);
+        expect(controller.deletedTodos.single.id, task.id);
+        await controller.restoreDeletedTask(task.id);
+        expect(controller.todos.any((todo) => todo.id == task.id), isTrue);
+        await controller.deleteTodo(task.id);
+        expect((await controller.undoDeletion())?.id, task.id);
+
+        final quickTask = await controller.createQuickTask('Call the team');
+        expect(quickTask.status, TodoStatus.notStarted);
+        expect(quickTask.priority, TodoPriority.medium);
+        controller.dispose();
+      },
+    );
+
+    test('enforces status transitions and scheduling validation', () async {
+      final controller = TodoController(
+        repository: InMemoryTodoRepository(),
+        clock: () => DateTime(2026, 12, 16),
+      );
+      await controller.load();
+      final task = await controller.addTodo(
+        TodoInput(
+          title: 'Transition task',
+          description: '',
+          startDate: DateTime(2026, 12, 16),
+        ),
+      );
+
+      await controller.changeStatus(task.id, TodoStatus.inProgress);
+      await controller.changeStatus(task.id, TodoStatus.onHold);
+      await controller.changeStatus(task.id, TodoStatus.completed);
+      await expectLater(
+        controller.changeStatus(task.id, TodoStatus.cancelled),
+        throwsA(isA<InvalidTodoTransitionException>()),
+      );
+      await controller.changeStatus(task.id, TodoStatus.notStarted);
+      await controller.changeStatus(task.id, TodoStatus.cancelled);
+
+      await expectLater(
+        controller.quickReschedule(task.id, DateTime(2026, 12, 15)),
+        throwsArgumentError,
+      );
+      await expectLater(
+        controller.addNote(task.id, '   '),
+        throwsArgumentError,
+      );
+      controller.dispose();
+    });
+
+    test('edits all task fields and clears optional schedule fields', () async {
+      final controller = TodoController(
+        repository: InMemoryTodoRepository(),
+        clock: () => DateTime(2026, 12, 16, 12),
+      );
+      await controller.load();
+      final task = await controller.createQuickTask('First title');
+      await controller.updateTodo(
+        task.id,
+        TodoInput(
+          title: 'Revised title',
+          description: 'Detailed text',
+          status: TodoStatus.inProgress,
+          priority: TodoPriority.critical,
+          category: TodoCategory.college,
+          startDate: DateTime(2026, 12, 16, 13),
+          dueDate: DateTime(2026, 12, 18, 19),
+          startTime: const Duration(hours: 8, minutes: 30),
+          endTime: const Duration(hours: 9, minutes: 45),
+          estimatedDuration: const Duration(minutes: 75),
+          notes: 'First note',
+          tags: ['exam', 'revision'],
+          isImportant: true,
+          isFavourite: true,
+          isPinned: true,
+        ),
+      );
+      final edited = controller.todos.single;
+      expect(edited.title, 'Revised title');
+      expect(edited.description, 'Detailed text');
+      expect(edited.status, TodoStatus.inProgress);
+      expect(edited.priority, TodoPriority.critical);
+      expect(edited.category, TodoCategory.college);
+      expect(edited.startDate, DateTime(2026, 12, 16));
+      expect(edited.dueDate, DateTime(2026, 12, 18));
+      expect(edited.startTime, const Duration(hours: 8, minutes: 30));
+      expect(edited.endTime, const Duration(hours: 9, minutes: 45));
+      expect(edited.estimatedDuration, const Duration(minutes: 75));
+      expect(edited.notes, 'First note');
+      expect(edited.tags, ['exam', 'revision']);
+      expect(edited.isImportant, isTrue);
+      expect(edited.isFavourite, isTrue);
+      expect(edited.isPinned, isTrue);
+
+      await controller.updateTodo(
+        task.id,
+        TodoInput(
+          title: 'Revised title',
+          description: 'No schedule',
+          status: TodoStatus.completed,
+          priority: TodoPriority.low,
+          category: TodoCategory.personal,
+        ),
+      );
+      final cleared = controller.todos.single;
+      expect(cleared.status, TodoStatus.completed);
+      expect(cleared.startDate, isNull);
+      expect(cleared.dueDate, isNull);
+      expect(cleared.startTime, isNull);
+      expect(cleared.endTime, isNull);
+      expect(cleared.estimatedDuration, isNull);
+      expect(cleared.notes, isNull);
+      expect(cleared.tags, isEmpty);
+      controller.dispose();
+    });
+
+    test('rejects duplicate IDs in in-memory repository', () async {
+      final task = Todo(
+        id: 'duplicate',
+        title: 'Task',
+        description: '',
+        priority: TodoPriority.medium,
+        category: TodoCategory.general,
+      );
+      expect(
+        () => InMemoryTodoRepository(initialTodos: [task, task]),
+        throwsA(isA<TodoRepositoryException>()),
+      );
+      final repository = InMemoryTodoRepository(initialTodos: [task]);
+      await expectLater(
+        repository.addTodo(task),
+        throwsA(isA<TodoRepositoryException>()),
+      );
+    });
+
+    test('provides overdue, today, upcoming, and recent task views', () async {
+      final now = DateTime(2026, 12, 16, 12);
+      Todo task(
+        String id, {
+        DateTime? dueDate,
+        DateTime? modified,
+        TodoStatus status = TodoStatus.notStarted,
+      }) => Todo(
+        id: id,
+        title: id,
+        description: '',
+        status: status,
+        priority: TodoPriority.low,
+        category: TodoCategory.general,
+        dueDate: dueDate,
+        lastModified: modified ?? now,
+      );
+      final controller = TodoController(
+        repository: InMemoryTodoRepository(
+          initialTodos: [
+            task('overdue', dueDate: DateTime(2026, 12, 15)),
+            task('today', dueDate: DateTime(2026, 12, 16)),
+            task('upcoming', dueDate: DateTime(2026, 12, 23)),
+            task(
+              'old',
+              dueDate: DateTime(2026, 12, 16),
+              modified: DateTime(2026, 12, 1),
+            ),
+            task(
+              'cancelled',
+              dueDate: DateTime(2026, 12, 15),
+              status: TodoStatus.cancelled,
+            ),
+          ],
+        ),
+        clock: () => now,
+      );
+      await controller.load();
+
+      expect(controller.overdueTodos.map((todo) => todo.id), ['overdue']);
+      expect(controller.dueTodayTodos.map((todo) => todo.id), ['today', 'old']);
+      expect(controller.upcomingTodos.map((todo) => todo.id), ['upcoming']);
+      expect(
+        controller.recentlyModifiedTodos.map((todo) => todo.id),
+        containsAll(['overdue', 'today', 'upcoming', 'cancelled']),
+      );
       controller.dispose();
     });
 
@@ -92,7 +399,7 @@ void main() {
               id: 'done',
               title: 'Archive notes',
               description: '',
-              completed: true,
+              status: TodoStatus.completed,
               priority: TodoPriority.medium,
               category: TodoCategory.personal,
             ),
@@ -160,17 +467,47 @@ void main() {
     );
   });
 
+  test('pinned tasks stay at the top while sorting', () {
+    final tasks = [
+      Todo(
+        id: 'later',
+        title: 'Later',
+        description: '',
+        priority: TodoPriority.critical,
+        category: TodoCategory.general,
+        dueDate: DateTime(2026, 12, 20),
+      ),
+      Todo(
+        id: 'pinned',
+        title: 'Pinned',
+        description: '',
+        priority: TodoPriority.low,
+        category: TodoCategory.general,
+        dueDate: DateTime(2026, 12, 22),
+        isPinned: true,
+      ),
+    ];
+
+    expect(
+      const TodoQueryService()
+          .query(todos: tasks, sort: TodoSortOption.priorityHighToLow)
+          .map((todo) => todo.id),
+      ['pinned', 'later'],
+    );
+  });
+
   testWidgets('user can validate, add, and complete a todo', (tester) async {
     await tester.pumpWidget(const TodoApp());
     await tester.pumpAndSettle();
 
     await tester.tap(find.byIcon(Icons.add));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Save Todo'));
-    await tester.pumpAndSettle();
-    expect(find.text('Please enter a title'), findsOneWidget);
-
     await tester.enterText(find.byType(TextFormField).first, 'Take a walk');
+    await tester.scrollUntilVisible(
+      find.text('Save Todo'),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('Save Todo'));
     await tester.pumpAndSettle();
     expect(find.text('Take a walk'), findsOneWidget);

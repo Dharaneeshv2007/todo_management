@@ -1,7 +1,8 @@
 enum TodoPriority {
-  low('Low', 1),
+  critical('Critical', 4),
+  high('High', 3),
   medium('Medium', 2),
-  high('High', 3);
+  low('Low', 1);
 
   const TodoPriority(this.label, this.rank);
 

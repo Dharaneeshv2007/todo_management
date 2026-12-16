@@ -12,6 +12,11 @@ Flutter todo management app with in-memory task data.
 - `lib/services/` contains searching, filtering, and sorting behavior.
 - `lib/screens/` and `lib/widgets/` contain app screens and reusable UI.
 
+Tasks support typed priorities and statuses, categories, schedule dates and
+times, estimates, notes, tags, important/favourite/pinned flags, duplication,
+quick actions, and undoable deletion. The task list includes overdue, due-today,
+upcoming, and recently modified views.
+
 Tasks exist only in memory and are cleared when the app process ends. A
 permanent repository can be added later by implementing `TodoRepository`.
 

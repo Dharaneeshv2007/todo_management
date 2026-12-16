@@ -22,3 +22,8 @@ class TodoRepositoryException implements Exception {
 class TodoNotFoundException extends TodoRepositoryException {
   const TodoNotFoundException(String id) : super('Todo "$id" was not found.');
 }
+
+class InvalidTodoTransitionException extends TodoRepositoryException {
+  const InvalidTodoTransitionException(String from, String to)
+    : super('Cannot change task status from "$from" to "$to".');
+}

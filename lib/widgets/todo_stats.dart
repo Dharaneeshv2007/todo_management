@@ -1,22 +1,26 @@
 import 'package:flutter/material.dart';
+
 import '../models/todo.dart';
+import '../models/todo_status.dart';
 
 class TodoStats extends StatelessWidget {
   final List<Todo> todos;
 
-  const TodoStats({
-    super.key,
-    required this.todos,
-  });
+  const TodoStats({super.key, required this.todos});
 
   @override
   Widget build(BuildContext context) {
     final total = todos.length;
 
-    final completed =
-        todos.where((todo) => todo.completed).length;
+    final completed = todos.where((todo) => todo.completed).length;
 
-    final pending = total - completed;
+    final pending = todos
+        .where(
+          (todo) =>
+              todo.status != TodoStatus.completed &&
+              todo.status != TodoStatus.cancelled,
+        )
+        .length;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -66,31 +70,17 @@ class _StatCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: 12,
-          horizontal: 8,
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         child: Column(
           children: [
-            Icon(
-              icon,
-              size: 24,
-            ),
+            Icon(icon, size: 24),
             const SizedBox(height: 4),
             Text(
               value,
-              style: const TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 2),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 12,
-              ),
-            ),
+            Text(title, style: const TextStyle(fontSize: 12)),
           ],
         ),
       ),
