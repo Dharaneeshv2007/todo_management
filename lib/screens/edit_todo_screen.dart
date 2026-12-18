@@ -21,6 +21,7 @@ class EditTodoScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Edit Todo')),
       body: TodoForm(
+        controller: controller,
         initialValue: TodoInput.fromTodo(todo),
         submitLabel: 'Save Changes',
         additionalContent: SubtaskChecklist(

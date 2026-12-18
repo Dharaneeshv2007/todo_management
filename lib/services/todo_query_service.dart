@@ -12,6 +12,8 @@ class TodoQueryService {
     TodoFilterOption filter = TodoFilterOption.all,
     TodoSortOption sort = TodoSortOption.defaultOrder,
     DateTime? now,
+    Map<String, String> categoryNames = const {},
+    Map<String, String> projectNames = const {},
   }) {
     final currentTime = now ?? DateTime.now();
     final today = DateTime(
@@ -33,6 +35,14 @@ class TodoQueryService {
           todo.title.toLowerCase().contains(normalizedQuery) ||
           todo.description.toLowerCase().contains(normalizedQuery) ||
           todo.category.label.toLowerCase().contains(normalizedQuery) ||
+          (categoryNames[todo.categoryId]?.toLowerCase().contains(
+                normalizedQuery,
+              ) ??
+              false) ||
+          (projectNames[todo.projectId]?.toLowerCase().contains(
+                normalizedQuery,
+              ) ??
+              false) ||
           todo.priority.label.toLowerCase().contains(normalizedQuery) ||
           (todo.notes?.toLowerCase().contains(normalizedQuery) ?? false) ||
           todo.tags.any((tag) => tag.toLowerCase().contains(normalizedQuery));

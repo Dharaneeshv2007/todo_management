@@ -23,12 +23,16 @@ class Todo {
     this.isPinned = false,
     DateTime? lastModified,
     List<Subtask> subtasks = const [],
+    this.projectId,
+    this.categoryId,
+    List<String> tagIds = const [],
   }) : title = title.trim(),
        description = description.trim(),
        startDate = _dateOnly(startDate),
        dueDate = _dateOnly(dueDate),
        notes = _normalizeOptionalText(notes),
        tags = List.unmodifiable(_normalizeTags(tags)),
+       tagIds = List.unmodifiable(_normalizeTags(tagIds)),
        subtasks = List.unmodifiable(subtasks),
        isImportant = isImportant || isPinned,
        lastModified = lastModified ?? DateTime.now() {
@@ -66,7 +70,10 @@ class Todo {
   final Duration? estimatedDuration;
   final String? notes;
   final List<String> tags;
+  final List<String> tagIds;
   final List<Subtask> subtasks;
+  final String? projectId;
+  final String? categoryId;
   final bool isImportant;
   final bool isFavourite;
   final bool isPinned;
@@ -97,12 +104,17 @@ class Todo {
     bool? isPinned,
     DateTime? lastModified,
     List<Subtask>? subtasks,
+    String? projectId,
+    String? categoryId,
+    List<String>? tagIds,
     bool clearStartDate = false,
     bool clearDueDate = false,
     bool clearStartTime = false,
     bool clearEndTime = false,
     bool clearEstimatedDuration = false,
     bool clearNotes = false,
+    bool clearProject = false,
+    bool clearCategory = false,
   }) {
     return Todo(
       id: id,
@@ -120,7 +132,10 @@ class Todo {
           : estimatedDuration ?? this.estimatedDuration,
       notes: clearNotes ? null : notes ?? this.notes,
       tags: tags ?? this.tags,
+      tagIds: tagIds ?? this.tagIds,
       subtasks: subtasks ?? this.subtasks,
+      projectId: clearProject ? null : projectId ?? this.projectId,
+      categoryId: clearCategory ? null : categoryId ?? this.categoryId,
       isImportant: isImportant ?? this.isImportant,
       isFavourite: isFavourite ?? this.isFavourite,
       isPinned: isPinned ?? this.isPinned,

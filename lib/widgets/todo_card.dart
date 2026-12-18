@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../models/todo.dart';
+import '../models/task_category.dart';
 import '../models/todo_priority.dart';
+import '../models/todo_project.dart';
 import '../models/todo_status.dart';
+import 'task_metadata_icon.dart';
 
 enum TodoCardAction {
   duplicate,
@@ -18,6 +21,8 @@ class TodoCard extends StatelessWidget {
   const TodoCard({
     super.key,
     required this.todo,
+    this.categoryInfo,
+    this.projectInfo,
     required this.onTap,
     required this.onDelete,
     required this.onCompleted,
@@ -26,6 +31,8 @@ class TodoCard extends StatelessWidget {
   });
 
   final Todo todo;
+  final TaskCategory? categoryInfo;
+  final TodoProject? projectInfo;
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final ValueChanged<bool?> onCompleted;
@@ -135,9 +142,26 @@ class TodoCard extends StatelessWidget {
                     ),
                   ),
                   Chip(
-                    label: Text(todo.category.label),
+                    avatar: categoryInfo == null
+                        ? null
+                        : Icon(
+                            taskMetadataIcon(categoryInfo!.iconCodePoint),
+                            size: 16,
+                            color: Color(categoryInfo!.colorValue),
+                          ),
+                    label: Text(categoryInfo?.name ?? todo.category.label),
                     visualDensity: VisualDensity.compact,
                   ),
+                  if (projectInfo != null)
+                    Chip(
+                      avatar: Icon(
+                        taskMetadataIcon(projectInfo!.iconCodePoint),
+                        size: 16,
+                        color: Color(projectInfo!.colorValue),
+                      ),
+                      label: Text(projectInfo!.name),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   if (todo.startDate != null)
                     Chip(
                       label: Text('Starts ${_date(todo.startDate!)}'),

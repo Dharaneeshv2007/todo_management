@@ -579,6 +579,218 @@ void main() {
     });
   });
 
+  group('Project, category and tag management', () {
+    late TodoController controller;
+    late DateTime now;
+
+    setUp(() async {
+      now = DateTime(2026, 12, 16, 12);
+      controller = TodoController(
+        repository: InMemoryTodoRepository(),
+        clock: () => now,
+      );
+      await controller.load();
+    });
+
+    tearDown(() {
+      controller.dispose();
+    });
+
+    test(
+      'projects support metadata, counts, progress, archive and safe delete',
+      () async {
+        final project = await controller.createProject(
+          name: 'Release',
+          description: 'Ship the update',
+          colorValue: 0xFF005DBA,
+          iconCodePoint: 0xe8b8,
+          deadline: DateTime(2026, 12, 30, 12),
+        );
+        final first = await controller.addTodo(
+          TodoInput(
+            title: 'Review changes',
+            description: '',
+            projectId: project.id,
+          ),
+        );
+        final second = await controller.addTodo(
+          TodoInput(
+            title: 'Publish release',
+            description: '',
+            projectId: project.id,
+          ),
+        );
+        await controller.setCompleted(first.id, true);
+
+        expect(project.taskCount(controller.todos), 2);
+        expect(project.completedTaskCount(controller.todos), 1);
+        expect(project.pendingTaskCount(controller.todos), 1);
+        expect(project.progress(controller.todos), 0.5);
+
+        controller.setProjectFilter(project.id);
+        expect(controller.visibleTodos, hasLength(2));
+        controller.setSearchQuery('release');
+        expect(controller.visibleTodos, hasLength(2));
+        controller.setSearchQuery('');
+
+        controller.updateProject(
+          project.id,
+          project.copyWith(name: 'Product release'),
+        );
+        expect(controller.projects.single.name, 'Product release');
+        controller.archiveProject(project.id, true);
+        expect(controller.activeProjects, isEmpty);
+        expect(controller.projectFilterId, isNull);
+        controller.archiveProject(project.id, false);
+
+        await controller.deleteTodo(second.id);
+        await controller.deleteProject(project.id);
+        expect(controller.projects, isEmpty);
+        expect(controller.todos.map((todo) => todo.id), [first.id]);
+        expect(controller.todos.single.projectId, isNull);
+        expect(controller.deletedTodos.single.projectId, isNull);
+      },
+    );
+
+    test(
+      'categories include defaults and protect categories with tasks',
+      () async {
+        expect(
+          controller.categories
+              .where((category) => category.isBuiltIn)
+              .map((category) => category.name),
+          containsAll([
+            'Personal',
+            'Work',
+            'College',
+            'Health',
+            'Shopping',
+            'General',
+          ]),
+        );
+        final category = controller.createCategory(
+          name: 'Volunteering',
+          colorValue: 0xFF386A20,
+          iconCodePoint: 0xe80c,
+        );
+        final task = await controller.addTodo(
+          TodoInput(
+            title: 'Help at event',
+            description: '',
+            categoryId: category.id,
+          ),
+        );
+        expect(controller.tasksForCategory(category.id), [task]);
+        expect(
+          () => controller.deleteCategory(category.id),
+          throwsA(isA<TodoRepositoryException>()),
+        );
+        await controller.deleteTodo(task.id);
+        expect(
+          () => controller.deleteCategory(category.id),
+          throwsA(isA<TodoRepositoryException>()),
+        );
+        await controller.restoreDeletedTask(task.id);
+        expect(
+          () => controller.deleteCategory('general'),
+          throwsA(isA<TodoRepositoryException>()),
+        );
+
+        controller.updateCategory(
+          category.id,
+          category.copyWith(name: 'Community'),
+        );
+        controller.setCategoryFilter(category.id);
+        controller.setSearchQuery('community');
+        expect(controller.visibleTodos.single.id, task.id);
+        controller.setSearchQuery('');
+        controller.setCategoryFilter(null);
+
+        await controller.updateTodo(
+          task.id,
+          TodoInput(
+            title: task.title,
+            description: task.description,
+            category: TodoCategory.work,
+            categoryId: TodoCategory.work.name,
+          ),
+        );
+        expect(controller.tasksForCategory(category.id), isEmpty);
+        controller.deleteCategory(category.id);
+        expect(
+          controller.categories.any((item) => item.id == category.id),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'tags support assignment, search, filtering, counts and removal',
+      () async {
+        final releaseTag = controller.createTag('release');
+        final reviewTag = controller.createTag('review');
+        final task = await controller.addTodo(
+          TodoInput(
+            title: 'Prepare notes',
+            description: '',
+            tagIds: [releaseTag.id, reviewTag.id],
+          ),
+        );
+        expect(task.tags, ['release', 'review']);
+        expect(controller.taskCountForTag(releaseTag.id), 1);
+
+        controller.setTagFilter(reviewTag.id);
+        expect(controller.visibleTodos.single.id, task.id);
+        controller.setTagFilter(null);
+        controller.setSearchQuery('release');
+        expect(controller.visibleTodos.single.id, task.id);
+        controller.setSearchQuery('');
+
+        await controller.updateTag(releaseTag.id, 'shipping');
+        expect(controller.todos.single.tags, ['shipping', 'review']);
+        controller.setSearchQuery('shipping');
+        expect(controller.visibleTodos.single.id, task.id);
+        controller.setSearchQuery('');
+
+        await controller.removeTagFromTask(task.id, reviewTag.id);
+        expect(controller.todos.single.tags, ['shipping']);
+        await controller.deleteTag(releaseTag.id);
+        expect(controller.todos.single.tags, isEmpty);
+        expect(controller.todos.single.tagIds, isEmpty);
+      },
+    );
+
+    test(
+      'metadata names are unique and tag assignment validates IDs',
+      () async {
+        await controller.createProject(name: 'Planning');
+        expect(
+          () => controller.createProject(name: ' planning '),
+          throwsArgumentError,
+        );
+        controller.createCategory(
+          name: 'Events',
+          colorValue: 0xFF005DBA,
+          iconCodePoint: 0xe8b8,
+        );
+        expect(
+          () => controller.createCategory(
+            name: 'EVENTS',
+            colorValue: 0xFF005DBA,
+            iconCodePoint: 0xe8b8,
+          ),
+          throwsArgumentError,
+        );
+        expect(() => controller.createTag('   '), throwsArgumentError);
+        final task = await controller.createQuickTask('Write agenda');
+        await expectLater(
+          controller.assignTags(task.id, ['missing-tag']),
+          throwsA(isA<TodoNotFoundException>()),
+        );
+      },
+    );
+  });
+
   test('query service leaves undated tasks last in either date order', () {
     final todos = [
       Todo(
@@ -692,5 +904,31 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Review deployment'), findsOneWidget);
+  });
+
+  testWidgets('user can open project, category and tag management', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const TodoApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Manage projects, categories and tags'));
+    await tester.pumpAndSettle();
+    expect(find.text('Manage tasks'), findsOneWidget);
+    expect(find.text('Projects'), findsOneWidget);
+
+    await tester.tap(find.text('Categories'));
+    await tester.pumpAndSettle();
+    expect(find.text('Health'), findsOneWidget);
+    expect(find.text('Shopping'), findsOneWidget);
+
+    await tester.tap(find.text('Tags'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('New tag'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'focus');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('focus'), findsOneWidget);
   });
 }

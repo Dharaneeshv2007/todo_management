@@ -1,21 +1,27 @@
 import 'package:flutter/material.dart';
 
+import '../controllers/todo_controller.dart';
 import '../models/todo_category.dart';
+import '../models/task_category.dart';
 import '../models/todo_input.dart';
 import '../models/todo_priority.dart';
+import '../models/todo_project.dart';
 import '../models/todo_status.dart';
+import '../models/todo_tag.dart';
 
 class TodoForm extends StatefulWidget {
   const TodoForm({
     super.key,
     required this.onSaved,
     required this.submitLabel,
+    required this.controller,
     this.initialValue,
     this.additionalContent,
   });
 
   final ValueChanged<TodoInput> onSaved;
   final String submitLabel;
+  final TodoController controller;
   final TodoInput? initialValue;
   final Widget? additionalContent;
 
@@ -28,10 +34,11 @@ class _TodoFormState extends State<TodoForm> {
   late final TextEditingController _titleController;
   late final TextEditingController _descriptionController;
   late final TextEditingController _notesController;
-  late final TextEditingController _tagsController;
   late final TextEditingController _durationController;
   late TodoPriority _priority;
-  late TodoCategory _category;
+  late String _categoryId;
+  String? _projectId;
+  late Set<String> _selectedTagIds;
   late TodoStatus _status;
   DateTime? _startDate;
   DateTime? _dueDate;
@@ -50,15 +57,27 @@ class _TodoFormState extends State<TodoForm> {
       text: initialValue?.description,
     );
     _notesController = TextEditingController(text: initialValue?.notes);
-    _tagsController = TextEditingController(
-      text: initialValue?.tags.join(', '),
-    );
     final estimate = initialValue?.estimatedDuration;
     _durationController = TextEditingController(
       text: estimate == null ? '' : '${estimate.inMinutes}',
     );
     _priority = initialValue?.priority ?? TodoPriority.medium;
-    _category = initialValue?.category ?? TodoCategory.general;
+    _categoryId =
+        initialValue?.categoryId ?? initialValue?.category.name ?? 'general';
+    _projectId = initialValue?.projectId;
+    final initialTagIds = initialValue?.tagIds ?? const <String>[];
+    _selectedTagIds = initialTagIds.isNotEmpty
+        ? initialTagIds.toSet()
+        : widget.controller.tags
+              .where(
+                (tag) =>
+                    initialValue?.tags.any(
+                      (name) => name.toLowerCase() == tag.name.toLowerCase(),
+                    ) ??
+                    false,
+              )
+              .map((tag) => tag.id)
+              .toSet();
     _status = initialValue?.status ?? TodoStatus.notStarted;
     _startDate = initialValue?.startDate;
     _dueDate = initialValue?.dueDate;
@@ -74,7 +93,6 @@ class _TodoFormState extends State<TodoForm> {
     _titleController.dispose();
     _descriptionController.dispose();
     _notesController.dispose();
-    _tagsController.dispose();
     _durationController.dispose();
     super.dispose();
   }
@@ -135,7 +153,10 @@ class _TodoFormState extends State<TodoForm> {
           description: _descriptionController.text,
           status: _status,
           priority: _priority,
-          category: _category,
+          category: _legacyCategory(_categoryId),
+          categoryId: _categoryId,
+          projectId: _projectId,
+          replaceProjectAssignment: true,
           startDate: _startDate,
           dueDate: _dueDate,
           startTime: _startTime,
@@ -144,7 +165,9 @@ class _TodoFormState extends State<TodoForm> {
               ? null
               : Duration(minutes: estimatedMinutes),
           notes: _notesController.text,
-          tags: _tagsController.text.split(','),
+          tags: _selectedTags.map((tag) => tag.name).toList(),
+          tagIds: _selectedTags.map((tag) => tag.id).toList(),
+          replaceTags: true,
           isImportant: _isImportant,
           isFavourite: _isFavourite,
           isPinned: _isPinned,
@@ -156,6 +179,17 @@ class _TodoFormState extends State<TodoForm> {
       );
     }
   }
+
+  TodoCategory _legacyCategory(String id) {
+    for (final category in TodoCategory.values) {
+      if (category.name == id) return category;
+    }
+    return TodoCategory.general;
+  }
+
+  List<TodoTag> get _selectedTags => widget.controller.tags
+      .where((tag) => _selectedTagIds.contains(tag.id))
+      .toList();
 
   String _dateLabel(DateTime? date) =>
       date == null ? 'Not set' : '${date.day}/${date.month}/${date.year}';
@@ -242,25 +276,56 @@ class _TodoFormState extends State<TodoForm> {
               },
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<TodoCategory>(
-              initialValue: _category,
+            DropdownButtonFormField<String>(
+              initialValue:
+                  widget.controller.categories.any(
+                    (category) => category.id == _categoryId,
+                  )
+                  ? _categoryId
+                  : 'general',
               decoration: const InputDecoration(
                 labelText: 'Category',
                 border: OutlineInputBorder(),
               ),
-              items: TodoCategory.values
+              items: widget.controller.categories
                   .map(
-                    (category) => DropdownMenuItem(
-                      value: category,
-                      child: Text(category.label),
+                    (TaskCategory category) => DropdownMenuItem(
+                      value: category.id,
+                      child: Text(category.name),
                     ),
                   )
                   .toList(),
               onChanged: (value) {
                 if (value != null) {
-                  setState(() => _category = value);
+                  setState(() => _categoryId = value);
                 }
               },
+            ),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String?>(
+              initialValue: _projectId,
+              decoration: const InputDecoration(
+                labelText: 'Project',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('No project'),
+                ),
+                ...widget.controller.projects
+                    .where(
+                      (project) =>
+                          !project.isArchived || project.id == _projectId,
+                    )
+                    .map(
+                      (TodoProject project) => DropdownMenuItem<String?>(
+                        value: project.id,
+                        child: Text(project.name),
+                      ),
+                    ),
+              ],
+              onChanged: (value) => setState(() => _projectId = value),
             ),
             const SizedBox(height: 8),
             _DateTimeTile(
@@ -323,14 +388,28 @@ class _TodoFormState extends State<TodoForm> {
               ),
             ),
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _tagsController,
-              decoration: const InputDecoration(
-                labelText: 'Tags',
-                hintText: 'Separate tags with commas',
-                border: OutlineInputBorder(),
+            if (widget.controller.tags.isNotEmpty) ...[
+              const Text('Tags'),
+              Wrap(
+                spacing: 8,
+                children: widget.controller.tags
+                    .map(
+                      (tag) => FilterChip(
+                        label: Text(tag.name),
+                        selected: _selectedTagIds.contains(tag.id),
+                        onSelected: (selected) => setState(() {
+                          if (selected) {
+                            _selectedTagIds.add(tag.id);
+                          } else {
+                            _selectedTagIds.remove(tag.id);
+                          }
+                        }),
+                      ),
+                    )
+                    .toList(),
               ),
-            ),
+              const SizedBox(height: 12),
+            ],
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Important'),

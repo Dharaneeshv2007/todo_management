@@ -6,6 +6,7 @@ import '../controllers/todo_controller.dart';
 import '../models/todo.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_input.dart';
+import '../models/task_category.dart';
 import '../repositories/todo_repository.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/todo_card.dart';
@@ -13,8 +14,10 @@ import '../widgets/todo_filter.dart';
 import '../widgets/todo_search.dart';
 import '../widgets/todo_sort.dart';
 import '../widgets/todo_stats.dart';
+import '../widgets/task_metadata_icon.dart';
 import 'add_todo_screen.dart';
 import 'edit_todo_screen.dart';
+import 'task_management_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.controller});
@@ -45,7 +48,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _addTodo() async {
     final input = await Navigator.push<TodoInput>(
       context,
-      MaterialPageRoute(builder: (context) => const AddTodoScreen()),
+      MaterialPageRoute(
+        builder: (context) => AddTodoScreen(controller: _controller),
+      ),
     );
     if (input == null || !mounted) {
       return;
@@ -256,6 +261,17 @@ class _HomeScreenState extends State<HomeScreen> {
             title: const Text('My Todos'),
             actions: [
               IconButton(
+                tooltip: 'Manage projects, categories and tags',
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        TaskManagementScreen(controller: _controller),
+                  ),
+                ),
+                icon: const Icon(Icons.dashboard_customize_outlined),
+              ),
+              IconButton(
                 tooltip: 'Quick task',
                 onPressed: _quickAddTodo,
                 icon: const Icon(Icons.flash_on),
@@ -265,6 +281,101 @@ class _HomeScreenState extends State<HomeScreen> {
           body: Column(
             children: [
               TodoStats(todos: todos),
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    FilterChip(
+                      label: const Text('All projects'),
+                      selected: _controller.projectFilterId == null,
+                      onSelected: (_) => _controller.setProjectFilter(null),
+                    ),
+                    ..._controller.activeProjects.map(
+                      (project) => Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: FilterChip(
+                          avatar: Icon(
+                            taskMetadataIcon(project.iconCodePoint),
+                            color: Color(project.colorValue),
+                          ),
+                          label: Text(
+                            '${project.name} (${project.taskCount(todos)})',
+                          ),
+                          selected: _controller.projectFilterId == project.id,
+                          onSelected: (_) => _controller.setProjectFilter(
+                            _controller.projectFilterId == project.id
+                                ? null
+                                : project.id,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    FilterChip(
+                      label: const Text('All categories'),
+                      selected: _controller.categoryFilterId == null,
+                      onSelected: (_) => _controller.setCategoryFilter(null),
+                    ),
+                    ..._controller.categories.map(
+                      (TaskCategory category) => Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: FilterChip(
+                          avatar: Icon(
+                            taskMetadataIcon(category.iconCodePoint),
+                            color: Color(category.colorValue),
+                          ),
+                          label: Text(category.name),
+                          selected: _controller.categoryFilterId == category.id,
+                          onSelected: (_) => _controller.setCategoryFilter(
+                            _controller.categoryFilterId == category.id
+                                ? null
+                                : category.id,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_controller.tags.isNotEmpty)
+                SizedBox(
+                  height: 48,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    children: [
+                      FilterChip(
+                        label: const Text('All tags'),
+                        selected: _controller.tagFilterId == null,
+                        onSelected: (_) => _controller.setTagFilter(null),
+                      ),
+                      ..._controller.tags.map(
+                        (tag) => Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: FilterChip(
+                            label: Text(
+                              '#${tag.name} (${_controller.taskCountForTag(tag.id)})',
+                            ),
+                            selected: _controller.tagFilterId == tag.id,
+                            onSelected: (_) => _controller.setTagFilter(
+                              _controller.tagFilterId == tag.id ? null : tag.id,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               SizedBox(
                 height: 44,
                 child: ListView(
@@ -366,6 +477,18 @@ class _HomeScreenState extends State<HomeScreen> {
                           ...visibleTodos.map(
                             (todo) => TodoCard(
                               todo: todo,
+                              categoryInfo: _controller.categories
+                                  .where(
+                                    (category) =>
+                                        category.id ==
+                                        (todo.categoryId ?? todo.category.name),
+                                  )
+                                  .firstOrNull,
+                              projectInfo: _controller.projects
+                                  .where(
+                                    (project) => project.id == todo.projectId,
+                                  )
+                                  .firstOrNull,
                               onTap: () => _editTodo(todo),
                               onDelete: () => _confirmDelete(todo),
                               onAction: (action) =>
