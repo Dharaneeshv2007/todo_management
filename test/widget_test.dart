@@ -9,6 +9,7 @@ import 'package:todo_mvp/models/todo_input.dart';
 import 'package:todo_mvp/models/todo_priority.dart';
 import 'package:todo_mvp/models/todo_sort_option.dart';
 import 'package:todo_mvp/models/todo_status.dart';
+import 'package:todo_mvp/models/subtask_input.dart';
 import 'package:todo_mvp/repositories/in_memory_todo_repository.dart';
 import 'package:todo_mvp/repositories/todo_repository.dart';
 import 'package:todo_mvp/services/todo_query_service.dart';
@@ -433,6 +434,151 @@ void main() {
     });
   });
 
+  group('Subtask management', () {
+    late TodoController controller;
+    late Todo parent;
+
+    setUp(() async {
+      controller = TodoController(
+        repository: InMemoryTodoRepository(),
+        clock: () => DateTime(2026, 12, 16, 12),
+      );
+      await controller.load();
+      parent = await controller.addTodo(
+        TodoInput(title: 'Prepare release', description: ''),
+      );
+    });
+
+    tearDown(() {
+      controller.dispose();
+    });
+
+    test('creates, edits, completes, reorders, and deletes subtasks', () async {
+      final first = await controller.addSubtask(
+        parent.id,
+        SubtaskInput(title: '  Write notes ', description: ' Draft '),
+      );
+      final second = await controller.addSubtask(
+        parent.id,
+        SubtaskInput(
+          title: 'Run checks',
+          description: '',
+          priority: TodoPriority.high,
+          dueDate: DateTime(2026, 12, 20, 10),
+        ),
+      );
+      expect(first.id, isNot(second.id));
+      expect(controller.todos.single.subtasks, [first, second]);
+
+      await controller.updateSubtask(
+        parent.id,
+        first.id,
+        SubtaskInput(
+          title: 'Write release notes',
+          description: 'Include highlights',
+          priority: TodoPriority.critical,
+          dueDate: DateTime(2026, 12, 21),
+        ),
+      );
+      final edited = controller.todos.single.subtasks.first;
+      expect(edited.id, first.id);
+      expect(edited.title, 'Write release notes');
+      expect(edited.description, 'Include highlights');
+      expect(edited.priority, TodoPriority.critical);
+      expect(edited.dueDate, DateTime(2026, 12, 21));
+
+      await controller.setSubtaskCompleted(parent.id, first.id, true);
+      expect(controller.todos.single.subtasks.first.completed, isTrue);
+      expect(controller.todos.single.progress, 0.5);
+      expect(controller.todos.single.progressPercentage, 50);
+      expect(controller.todos.single.completed, isFalse);
+
+      await controller.setSubtaskCompleted(parent.id, second.id, true);
+      expect(controller.todos.single.progressPercentage, 100);
+      expect(controller.todos.single.completed, isFalse);
+      await controller.setSubtaskCompleted(parent.id, first.id, false);
+      expect(
+        controller.todos.single.subtasks.first.status,
+        TodoStatus.notStarted,
+      );
+      expect(controller.todos.single.progressPercentage, 50);
+
+      await controller.reorderSubtasks(parent.id, 0, 1);
+      expect(controller.todos.single.subtasks.map((subtask) => subtask.id), [
+        second.id,
+        first.id,
+      ]);
+      await controller.deleteSubtask(parent.id, first.id);
+      expect(controller.todos.single.subtasks.map((subtask) => subtask.id), [
+        second.id,
+      ]);
+      expect(controller.todos, hasLength(1));
+    });
+
+    test(
+      'parent edits preserve checklist and duplicate creates fresh items',
+      () async {
+        final subtask = await controller.addSubtask(
+          parent.id,
+          SubtaskInput(title: 'Review changes', description: ''),
+        );
+        await controller.setSubtaskCompleted(parent.id, subtask.id, true);
+
+        await controller.updateTodo(
+          parent.id,
+          TodoInput(title: 'Updated parent', description: 'Keep checklist'),
+        );
+        expect(controller.todos.single.subtasks.single.id, subtask.id);
+        expect(controller.todos.single.subtasks.single.completed, isTrue);
+
+        final duplicate = await controller.duplicateTask(parent.id);
+        expect(duplicate.subtasks, hasLength(1));
+        expect(duplicate.subtasks.single.id, isNot(subtask.id));
+        expect(duplicate.subtasks.single.completed, isFalse);
+        expect(duplicate.completed, isFalse);
+      },
+    );
+
+    test(
+      'checklist templates can be saved and applied with fresh IDs',
+      () async {
+        final original = await controller.addSubtask(
+          parent.id,
+          SubtaskInput(
+            title: 'Check deployment',
+            description: 'Verify health',
+            priority: TodoPriority.high,
+          ),
+        );
+        await controller.setSubtaskCompleted(parent.id, original.id, true);
+        final template = await controller.saveChecklistTemplate(
+          parent.id,
+          'Release checklist',
+        );
+        final otherParent = await controller.addTodo(
+          TodoInput(title: 'Deploy update', description: ''),
+        );
+
+        await controller.applyChecklistTemplate(otherParent.id, template.id);
+        final applied = controller.todos.last.subtasks.single;
+        expect(applied.id, isNot(original.id));
+        expect(applied.title, original.title);
+        expect(applied.description, original.description);
+        expect(applied.priority, original.priority);
+        expect(applied.completed, isFalse);
+
+        controller.deleteChecklistTemplate(template.id);
+        expect(controller.checklistTemplates, isEmpty);
+      },
+    );
+
+    test('tasks without subtasks have zero progress', () {
+      expect(parent.progress, 0);
+      expect(parent.progressPercentage, 0);
+      expect(parent.completedSubtaskCount, 0);
+    });
+  });
+
   test('query service leaves undated tasks last in either date order', () {
     final todos = [
       Todo(
@@ -515,5 +661,36 @@ void main() {
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
     expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
+  testWidgets('user can add a checklist while editing a task', (tester) async {
+    await tester.pumpWidget(const TodoApp());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, 'Release task');
+    await tester.scrollUntilVisible(
+      find.text('Save Todo'),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Save Todo'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Release task'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byTooltip('Add subtask'),
+      500,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byTooltip('Add subtask'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'Review deployment');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Review deployment'), findsOneWidget);
   });
 }

@@ -98,6 +98,15 @@ class TodoCard extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
+              if (todo.subtasks.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Checklist: ${todo.completedSubtaskCount}/${todo.subtasks.length}'
+                  ' · ${todo.progressPercentage}%',
+                ),
+                const SizedBox(height: 4),
+                LinearProgressIndicator(value: todo.progress),
+              ],
               const SizedBox(height: 4),
               Wrap(
                 spacing: 4,

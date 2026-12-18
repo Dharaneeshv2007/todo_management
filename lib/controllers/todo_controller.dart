@@ -2,11 +2,14 @@ import 'package:flutter/foundation.dart';
 
 import '../models/todo.dart';
 import '../models/todo_category.dart';
+import '../models/checklist_template.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_input.dart';
 import '../models/todo_priority.dart';
 import '../models/todo_sort_option.dart';
 import '../models/todo_status.dart';
+import '../models/subtask.dart';
+import '../models/subtask_input.dart';
 import '../repositories/todo_repository.dart';
 import '../services/todo_query_service.dart';
 
@@ -26,15 +29,19 @@ class TodoController extends ChangeNotifier {
   final DateTime Function() _clock;
   List<Todo> _todos = [];
   final List<Todo> _deletedTodos = [];
+  final List<ChecklistTemplate> _checklistTemplates = [];
   String _searchQuery = '';
   TodoFilterOption _filter = TodoFilterOption.all;
   TodoSortOption _sort = TodoSortOption.defaultOrder;
   bool _isLoading = false;
   bool _hasLoaded = false;
   String? _loadError;
+  int _subtaskIdSequence = 0;
 
   List<Todo> get todos => List<Todo>.unmodifiable(_todos);
   List<Todo> get deletedTodos => List<Todo>.unmodifiable(_deletedTodos);
+  List<ChecklistTemplate> get checklistTemplates =>
+      List<ChecklistTemplate>.unmodifiable(_checklistTemplates);
   String get searchQuery => _searchQuery;
   TodoFilterOption get filter => _filter;
   TodoSortOption get sort => _sort;
@@ -119,11 +126,24 @@ class TodoController extends ChangeNotifier {
 
   Future<Todo> duplicateTask(String id) async {
     final original = _findTodo(id);
-    final duplicate = _createTodo(
-      TodoInput.fromTodo(
-        original,
-      ).copyWith(status: TodoStatus.notStarted, isPinned: false),
-    );
+    final duplicate =
+        _createTodo(
+          TodoInput.fromTodo(
+            original,
+          ).copyWith(status: TodoStatus.notStarted, isPinned: false),
+        ).copyWith(
+          subtasks: original.subtasks
+              .map(
+                (subtask) => Subtask(
+                  id: _newSubtaskId(),
+                  title: subtask.title,
+                  description: subtask.description,
+                  priority: subtask.priority,
+                  dueDate: subtask.dueDate,
+                ),
+              )
+              .toList(),
+        );
     await _repository.addTodo(duplicate);
     _todos = [..._todos, duplicate];
     notifyListeners();
@@ -137,7 +157,11 @@ class TodoController extends ChangeNotifier {
     }
     final existingTodo = _todos[index];
     _validateTransition(existingTodo.status, input.status);
-    final updatedTodo = _fromInput(id, input, lastModified: _clock());
+    final updatedTodo = _fromInput(
+      id,
+      input,
+      lastModified: _clock(),
+    ).copyWith(subtasks: existingTodo.subtasks);
     await _repository.updateTodo(updatedTodo);
     _todos = [..._todos]..[index] = updatedTodo;
     notifyListeners();
@@ -160,6 +184,168 @@ class TodoController extends ChangeNotifier {
       id,
       todo.copyWith(priority: priority, lastModified: _clock()),
     );
+  }
+
+  Future<Subtask> addSubtask(String parentId, SubtaskInput input) async {
+    final parent = _findTodo(parentId);
+    final subtask = Subtask(
+      id: _newSubtaskId(),
+      title: input.title,
+      description: input.description,
+      status: input.status,
+      priority: input.priority,
+      dueDate: input.dueDate,
+    );
+    await _update(
+      parentId,
+      parent.copyWith(
+        subtasks: [...parent.subtasks, subtask],
+        lastModified: _clock(),
+      ),
+    );
+    return subtask;
+  }
+
+  Future<void> updateSubtask(
+    String parentId,
+    String subtaskId,
+    SubtaskInput input,
+  ) async {
+    final parent = _findTodo(parentId);
+    final index = parent.subtasks.indexWhere(
+      (subtask) => subtask.id == subtaskId,
+    );
+    if (index == -1) {
+      throw TodoNotFoundException(subtaskId);
+    }
+    final updatedSubtasks = [...parent.subtasks];
+    updatedSubtasks[index] = Subtask(
+      id: subtaskId,
+      title: input.title,
+      description: input.description,
+      status: input.status,
+      priority: input.priority,
+      dueDate: input.dueDate,
+    );
+    await _update(
+      parentId,
+      parent.copyWith(subtasks: updatedSubtasks, lastModified: _clock()),
+    );
+  }
+
+  Future<void> deleteSubtask(String parentId, String subtaskId) async {
+    final parent = _findTodo(parentId);
+    if (!parent.subtasks.any((subtask) => subtask.id == subtaskId)) {
+      throw TodoNotFoundException(subtaskId);
+    }
+    await _update(
+      parentId,
+      parent.copyWith(
+        subtasks: parent.subtasks
+            .where((subtask) => subtask.id != subtaskId)
+            .toList(),
+        lastModified: _clock(),
+      ),
+    );
+  }
+
+  Future<void> setSubtaskCompleted(
+    String parentId,
+    String subtaskId,
+    bool completed,
+  ) async {
+    final parent = _findTodo(parentId);
+    final index = parent.subtasks.indexWhere(
+      (subtask) => subtask.id == subtaskId,
+    );
+    if (index == -1) {
+      throw TodoNotFoundException(subtaskId);
+    }
+    final updatedSubtasks = [...parent.subtasks];
+    updatedSubtasks[index] = updatedSubtasks[index].copyWith(
+      status: completed ? TodoStatus.completed : TodoStatus.notStarted,
+    );
+    await _update(
+      parentId,
+      parent.copyWith(subtasks: updatedSubtasks, lastModified: _clock()),
+    );
+  }
+
+  Future<void> reorderSubtasks(
+    String parentId,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    final parent = _findTodo(parentId);
+    if (oldIndex < 0 ||
+        oldIndex >= parent.subtasks.length ||
+        newIndex < 0 ||
+        newIndex >= parent.subtasks.length) {
+      throw RangeError('Subtask reorder indices are out of range.');
+    }
+    final reordered = [...parent.subtasks];
+    final subtask = reordered.removeAt(oldIndex);
+    reordered.insert(newIndex, subtask);
+    await _update(
+      parentId,
+      parent.copyWith(subtasks: reordered, lastModified: _clock()),
+    );
+  }
+
+  Future<ChecklistTemplate> saveChecklistTemplate(
+    String parentId,
+    String name,
+  ) async {
+    final parent = _findTodo(parentId);
+    if (parent.subtasks.isEmpty) {
+      throw ArgumentError('Add subtasks before saving a checklist template.');
+    }
+    final template = ChecklistTemplate(
+      id: _newTemplateId(),
+      name: name,
+      subtasks: parent.subtasks,
+    );
+    _checklistTemplates.add(template);
+    notifyListeners();
+    return template;
+  }
+
+  Future<void> applyChecklistTemplate(
+    String parentId,
+    String templateId,
+  ) async {
+    final template = _checklistTemplates.firstWhere(
+      (item) => item.id == templateId,
+      orElse: () => throw TodoNotFoundException(templateId),
+    );
+    final parent = _findTodo(parentId);
+    final templatedSubtasks = template.subtasks.map(
+      (subtask) => Subtask(
+        id: _newSubtaskId(),
+        title: subtask.title,
+        description: subtask.description,
+        priority: subtask.priority,
+        dueDate: subtask.dueDate,
+      ),
+    );
+    await _update(
+      parentId,
+      parent.copyWith(
+        subtasks: [...parent.subtasks, ...templatedSubtasks],
+        lastModified: _clock(),
+      ),
+    );
+  }
+
+  void deleteChecklistTemplate(String templateId) {
+    final index = _checklistTemplates.indexWhere(
+      (template) => template.id == templateId,
+    );
+    if (index == -1) {
+      throw TodoNotFoundException(templateId);
+    }
+    _checklistTemplates.removeAt(index);
+    notifyListeners();
   }
 
   Future<void> setImportant(String id, bool value) async {
@@ -286,6 +472,31 @@ class TodoController extends ChangeNotifier {
     while (_todos.any((todo) => todo.id == id) ||
         _deletedTodos.any((todo) => todo.id == id)) {
       id = '$timestamp-${++suffix}';
+    }
+
+    return id;
+  }
+
+  String _newSubtaskId() {
+    final timestamp = _clock().microsecondsSinceEpoch;
+    var id = 'subtask-$timestamp-${_subtaskIdSequence++}';
+    while (_todos.any(
+          (todo) => todo.subtasks.any((subtask) => subtask.id == id),
+        ) ||
+        _deletedTodos.any(
+          (todo) => todo.subtasks.any((subtask) => subtask.id == id),
+        )) {
+      id = 'subtask-$timestamp-${_subtaskIdSequence++}';
+    }
+    return id;
+  }
+
+  String _newTemplateId() {
+    final timestamp = _clock().microsecondsSinceEpoch;
+    var id = 'checklist-$timestamp';
+    var suffix = 0;
+    while (_checklistTemplates.any((template) => template.id == id)) {
+      id = 'checklist-$timestamp-${++suffix}';
     }
     return id;
   }

@@ -11,11 +11,13 @@ class TodoForm extends StatefulWidget {
     required this.onSaved,
     required this.submitLabel,
     this.initialValue,
+    this.additionalContent,
   });
 
   final ValueChanged<TodoInput> onSaved;
   final String submitLabel;
   final TodoInput? initialValue;
+  final Widget? additionalContent;
 
   @override
   State<TodoForm> createState() => _TodoFormState();
@@ -358,6 +360,10 @@ class _TodoFormState extends State<TodoForm> {
                 }
               }),
             ),
+            if (widget.additionalContent != null) ...[
+              const SizedBox(height: 8),
+              widget.additionalContent!,
+            ],
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,

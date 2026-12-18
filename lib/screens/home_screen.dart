@@ -99,7 +99,10 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _editTodo(Todo todo) async {
     final input = await Navigator.push<TodoInput>(
       context,
-      MaterialPageRoute(builder: (context) => EditTodoScreen(todo: todo)),
+      MaterialPageRoute(
+        builder: (context) =>
+            EditTodoScreen(todo: todo, controller: _controller),
+      ),
     );
     if (input == null || !mounted) {
       return;

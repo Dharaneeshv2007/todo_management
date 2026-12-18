@@ -1,6 +1,7 @@
 import 'todo_category.dart';
 import 'todo_priority.dart';
 import 'todo_status.dart';
+import 'subtask.dart';
 
 class Todo {
   Todo({
@@ -21,12 +22,14 @@ class Todo {
     this.isFavourite = false,
     this.isPinned = false,
     DateTime? lastModified,
+    List<Subtask> subtasks = const [],
   }) : title = title.trim(),
        description = description.trim(),
        startDate = _dateOnly(startDate),
        dueDate = _dateOnly(dueDate),
        notes = _normalizeOptionalText(notes),
        tags = List.unmodifiable(_normalizeTags(tags)),
+       subtasks = List.unmodifiable(subtasks),
        isImportant = isImportant || isPinned,
        lastModified = lastModified ?? DateTime.now() {
     if (id.trim().isEmpty) {
@@ -63,12 +66,18 @@ class Todo {
   final Duration? estimatedDuration;
   final String? notes;
   final List<String> tags;
+  final List<Subtask> subtasks;
   final bool isImportant;
   final bool isFavourite;
   final bool isPinned;
   final DateTime lastModified;
 
   bool get completed => status == TodoStatus.completed;
+  int get completedSubtaskCount =>
+      subtasks.where((subtask) => subtask.completed).length;
+  double get progress =>
+      subtasks.isEmpty ? 0 : completedSubtaskCount / subtasks.length;
+  int get progressPercentage => (progress * 100).round();
 
   Todo copyWith({
     String? title,
@@ -87,6 +96,7 @@ class Todo {
     bool? isFavourite,
     bool? isPinned,
     DateTime? lastModified,
+    List<Subtask>? subtasks,
     bool clearStartDate = false,
     bool clearDueDate = false,
     bool clearStartTime = false,
@@ -110,6 +120,7 @@ class Todo {
           : estimatedDuration ?? this.estimatedDuration,
       notes: clearNotes ? null : notes ?? this.notes,
       tags: tags ?? this.tags,
+      subtasks: subtasks ?? this.subtasks,
       isImportant: isImportant ?? this.isImportant,
       isFavourite: isFavourite ?? this.isFavourite,
       isPinned: isPinned ?? this.isPinned,
