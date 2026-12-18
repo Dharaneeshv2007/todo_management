@@ -5,6 +5,7 @@ import '../models/task_category.dart';
 import '../models/todo_priority.dart';
 import '../models/todo_project.dart';
 import '../models/todo_status.dart';
+import '../services/scheduling_service.dart';
 import 'task_metadata_icon.dart';
 
 enum TodoCardAction {
@@ -49,18 +50,15 @@ class TodoCard extends StatelessWidget {
     return '$displayHour:${minute.toString().padLeft(2, '0')} $suffix';
   }
 
+  String _dateTime(DateTime value) {
+    final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+    final suffix = value.hour >= 12 ? 'PM' : 'AM';
+    return '${_date(value)} $hour:${value.minute.toString().padLeft(2, '0')} $suffix';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final overdue =
-        todo.dueDate != null &&
-        DateTime(
-          todo.dueDate!.year,
-          todo.dueDate!.month,
-          todo.dueDate!.day,
-        ).isBefore(DateTime(now.year, now.month, now.day)) &&
-        !todo.completed &&
-        todo.status != TodoStatus.cancelled;
+    final overdue = const SchedulingService().isOverdue(todo, DateTime.now());
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -175,6 +173,11 @@ class TodoCard extends StatelessWidget {
                           : null,
                       visualDensity: VisualDensity.compact,
                     ),
+                  if (todo.isAllDay)
+                    const Chip(
+                      label: Text('All day'),
+                      visualDensity: VisualDensity.compact,
+                    ),
                   if (todo.startTime != null)
                     Chip(
                       label: Text('Start ${_time(todo.startTime!)}'),
@@ -183,6 +186,33 @@ class TodoCard extends StatelessWidget {
                   if (todo.endTime != null)
                     Chip(
                       label: Text('End ${_time(todo.endTime!)}'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  if (todo.dueTime != null)
+                    Chip(
+                      label: Text('Due time ${_time(todo.dueTime!)}'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  if (todo.completed && todo.actualCompletedAt != null)
+                    Chip(
+                      label: Text(
+                        'Completed ${_dateTime(todo.actualCompletedAt!)}',
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  if (todo.recurrenceRule != null)
+                    const Chip(
+                      avatar: Icon(Icons.repeat, size: 16),
+                      label: Text('Recurring'),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  if (todo.reminders.any((reminder) => reminder.isEnabled))
+                    const Chip(
+                      avatar: Icon(
+                        Icons.notifications_active_outlined,
+                        size: 16,
+                      ),
+                      label: Text('Reminder'),
                       visualDensity: VisualDensity.compact,
                     ),
                   if (todo.estimatedDuration != null)

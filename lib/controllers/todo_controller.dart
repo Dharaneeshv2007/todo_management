@@ -6,6 +6,9 @@ import '../models/checklist_template.dart';
 import '../models/task_category.dart';
 import '../models/todo_project.dart';
 import '../models/todo_tag.dart';
+import '../models/calendar_view.dart';
+import '../models/recurrence_rule.dart';
+import '../models/task_reminder.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_input.dart';
 import '../models/todo_priority.dart';
@@ -15,14 +18,29 @@ import '../models/subtask.dart';
 import '../models/subtask_input.dart';
 import '../repositories/todo_repository.dart';
 import '../services/todo_query_service.dart';
+import '../services/calendar_schedule_service.dart';
+import '../services/reminder_schedule_service.dart';
+import '../services/scheduling_service.dart';
 
 class TodoController extends ChangeNotifier {
   factory TodoController({
     required TodoRepository repository,
     TodoQueryService queryService = const TodoQueryService(),
+    CalendarScheduleService calendarScheduleService =
+        const CalendarScheduleService(),
+    SchedulingService schedulingService = const SchedulingService(),
+    ReminderScheduleService reminderScheduleService =
+        const ReminderScheduleService(),
     DateTime Function()? clock,
   }) {
-    return TodoController._(repository, queryService, clock ?? DateTime.now);
+    return TodoController._(
+      repository,
+      queryService,
+      calendarScheduleService,
+      schedulingService,
+      reminderScheduleService,
+      clock ?? DateTime.now,
+    );
   }
 
   void setProjectFilter(String? value) {
@@ -328,10 +346,20 @@ class TodoController extends ChangeNotifier {
     await assignTags(taskId, todo.tagIds.where((id) => id != tagId).toList());
   }
 
-  TodoController._(this._repository, this._queryService, this._clock);
+  TodoController._(
+    this._repository,
+    this._queryService,
+    this._calendarScheduleService,
+    this._schedulingService,
+    this._reminderScheduleService,
+    this._clock,
+  );
 
   final TodoRepository _repository;
   final TodoQueryService _queryService;
+  final CalendarScheduleService _calendarScheduleService;
+  final SchedulingService _schedulingService;
+  final ReminderScheduleService _reminderScheduleService;
   final DateTime Function() _clock;
   List<Todo> _todos = [];
   final List<Todo> _deletedTodos = [];
@@ -347,9 +375,11 @@ class TodoController extends ChangeNotifier {
   String? _loadError;
   int _subtaskIdSequence = 0;
   int _managementIdSequence = 0;
+  final Set<String> _creatingOccurrenceKeys = {};
   String? _projectFilterId;
   String? _categoryFilterId;
   String? _tagFilterId;
+  CalendarView _calendarView = CalendarView.all;
 
   List<Todo> get todos => List<Todo>.unmodifiable(_todos);
   List<Todo> get deletedTodos => List<Todo>.unmodifiable(_deletedTodos);
@@ -365,11 +395,26 @@ class TodoController extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   TodoFilterOption get filter => _filter;
   TodoSortOption get sort => _sort;
+  CalendarView get calendarView => _calendarView;
   String? get projectFilterId => _projectFilterId;
   String? get categoryFilterId => _categoryFilterId;
   String? get tagFilterId => _tagFilterId;
   bool get isLoading => _isLoading;
   String? get loadError => _loadError;
+  List<ScheduledReminder> get scheduledReminders =>
+      _reminderScheduleService.calculate(_todos);
+  List<Todo> get tasksScheduledToday =>
+      _calendarScheduleService.forDay(_todos, _clock());
+  List<Todo> get tasksScheduledTomorrow => _calendarScheduleService.forDay(
+    _todos,
+    _schedulingService.addCalendarDays(_clock(), 1),
+  );
+  List<Todo> get weeklySchedule =>
+      _calendarScheduleService.forWeek(_todos, _clock());
+  List<Todo> get monthlySchedule =>
+      _calendarScheduleService.forMonth(_todos, _clock());
+  List<Todo> get upcomingDeadlines =>
+      _calendarScheduleService.upcomingDeadlines(_todos, now: _clock());
 
   List<Todo> get visibleTodos {
     final categoryNames = {
@@ -403,6 +448,23 @@ class TodoController extends ChangeNotifier {
                   )),
         )
         .toList();
+  }
+
+  List<Todo> get displayedTodos {
+    final visible = visibleTodos;
+    final now = _clock();
+    return switch (_calendarView) {
+      CalendarView.all => visible,
+      CalendarView.today => _calendarScheduleService.forDay(visible, now),
+      CalendarView.tomorrow => _calendarScheduleService.forDay(
+        visible,
+        _schedulingService.addCalendarDays(now, 1),
+      ),
+      CalendarView.week => _calendarScheduleService.forWeek(visible, now),
+      CalendarView.month => _calendarScheduleService.forMonth(visible, now),
+      CalendarView.upcomingDeadlines =>
+        _calendarScheduleService.upcomingDeadlines(visible, now: now),
+    };
   }
 
   List<Todo> get overdueTodos => _query(TodoFilterOption.overdue);
@@ -475,6 +537,12 @@ class TodoController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setCalendarView(CalendarView value) {
+    if (_calendarView == value) return;
+    _calendarView = value;
+    notifyListeners();
+  }
+
   Future<Todo> addTodo(TodoInput input) async {
     final task = _createTodo(input);
     await _repository.addTodo(task);
@@ -494,24 +562,29 @@ class TodoController extends ChangeNotifier {
 
   Future<Todo> duplicateTask(String id) async {
     final original = _findTodo(id);
-    final duplicate =
-        _createTodo(
-          TodoInput.fromTodo(
-            original,
-          ).copyWith(status: TodoStatus.notStarted, isPinned: false),
-        ).copyWith(
-          subtasks: original.subtasks
-              .map(
-                (subtask) => Subtask(
-                  id: _newSubtaskId(),
-                  title: subtask.title,
-                  description: subtask.description,
-                  priority: subtask.priority,
-                  dueDate: subtask.dueDate,
-                ),
-              )
-              .toList(),
-        );
+    final created = _createTodo(
+      TodoInput.fromTodo(
+        original,
+      ).copyWith(status: TodoStatus.notStarted, isPinned: false),
+    );
+    final duplicate = created.copyWith(
+      subtasks: original.subtasks
+          .map(
+            (subtask) => Subtask(
+              id: _newSubtaskId(),
+              title: subtask.title,
+              description: subtask.description,
+              priority: subtask.priority,
+              dueDate: subtask.dueDate,
+            ),
+          )
+          .toList(),
+      occurrenceIndex: 0,
+      recurrenceSeriesId: created.recurrenceRule == null ? null : created.id,
+      clearRecurrenceSeriesId: created.recurrenceRule == null,
+      actualCompletedAt: null,
+      clearActualCompletedAt: true,
+    );
     await _repository.addTodo(duplicate);
     _todos = [..._todos, duplicate];
     notifyListeners();
@@ -532,16 +605,38 @@ class TodoController extends ChangeNotifier {
           : input.projectId ?? existingTodo.projectId,
       clearProject: input.replaceProjectAssignment && input.projectId == null,
       categoryId: input.categoryId ?? existingTodo.categoryId,
+      actualCompletedAt: input.status == TodoStatus.completed
+          ? existingTodo.actualCompletedAt ?? _clock()
+          : null,
+      clearActualCompletedAt: input.status != TodoStatus.completed,
+      clearRecurrenceSeriesId: input.recurrenceRule == null,
     );
     await _repository.updateTodo(updatedTodo);
     _todos = [..._todos]..[index] = updatedTodo;
     notifyListeners();
+    if (existingTodo.status != TodoStatus.completed &&
+        updatedTodo.status == TodoStatus.completed) {
+      await _createNextRecurringOccurrence(updatedTodo);
+    }
   }
 
   Future<void> changeStatus(String id, TodoStatus status) async {
     final todo = _findTodo(id);
+    if (todo.status == status) return;
     _validateTransition(todo.status, status);
-    await _update(id, todo.copyWith(status: status, lastModified: _clock()));
+    final completedAt = status == TodoStatus.completed ? _clock() : null;
+    await _update(
+      id,
+      todo.copyWith(
+        status: status,
+        actualCompletedAt: completedAt,
+        clearActualCompletedAt: completedAt == null,
+        lastModified: _clock(),
+      ),
+    );
+    if (status == TodoStatus.completed) {
+      await _createNextRecurringOccurrence(_findTodo(id));
+    }
   }
 
   Future<void> setCompleted(String id, bool completed) => changeStatus(
@@ -554,6 +649,85 @@ class TodoController extends ChangeNotifier {
     await _update(
       id,
       todo.copyWith(priority: priority, lastModified: _clock()),
+    );
+  }
+
+  Future<TaskReminder> addReminder(
+    String taskId, {
+    required ReminderKind kind,
+    required ReminderAnchor anchor,
+    Duration offset = Duration.zero,
+    bool isEnabled = true,
+  }) async {
+    final todo = _findTodo(taskId);
+    final reminder = TaskReminder(
+      id: _newReminderId(),
+      kind: kind,
+      anchor: anchor,
+      offset: offset,
+      isEnabled: isEnabled,
+    );
+    await _update(
+      taskId,
+      todo.copyWith(
+        reminders: [...todo.reminders, reminder],
+        lastModified: _clock(),
+      ),
+    );
+    return reminder;
+  }
+
+  Future<void> updateReminder(
+    String taskId,
+    String reminderId,
+    TaskReminder updatedReminder,
+  ) async {
+    final todo = _findTodo(taskId);
+    final index = todo.reminders.indexWhere(
+      (reminder) => reminder.id == reminderId,
+    );
+    if (index == -1) throw TodoNotFoundException(reminderId);
+    if (updatedReminder.id != reminderId) {
+      throw ArgumentError('Reminder ID cannot be changed.');
+    }
+    final reminders = [...todo.reminders]..[index] = updatedReminder;
+    await _update(
+      taskId,
+      todo.copyWith(reminders: reminders, lastModified: _clock()),
+    );
+  }
+
+  Future<void> setReminderEnabled(
+    String taskId,
+    String reminderId,
+    bool enabled,
+  ) async {
+    final todo = _findTodo(taskId);
+    final index = todo.reminders.indexWhere(
+      (reminder) => reminder.id == reminderId,
+    );
+    if (index == -1) throw TodoNotFoundException(reminderId);
+    final reminders = [...todo.reminders];
+    reminders[index] = reminders[index].copyWith(isEnabled: enabled);
+    await _update(
+      taskId,
+      todo.copyWith(reminders: reminders, lastModified: _clock()),
+    );
+  }
+
+  Future<void> deleteReminder(String taskId, String reminderId) async {
+    final todo = _findTodo(taskId);
+    if (!todo.reminders.any((reminder) => reminder.id == reminderId)) {
+      throw TodoNotFoundException(reminderId);
+    }
+    await _update(
+      taskId,
+      todo.copyWith(
+        reminders: todo.reminders
+            .where((reminder) => reminder.id != reminderId)
+            .toList(),
+        lastModified: _clock(),
+      ),
     );
   }
 
@@ -753,12 +927,12 @@ class TodoController extends ChangeNotifier {
 
   Future<void> quickReschedule(String id, DateTime? dueDate) async {
     final todo = _findTodo(id);
-    _validateScheduleDates(todo.startDate, dueDate);
     await _update(
       id,
       todo.copyWith(
         dueDate: dueDate,
         clearDueDate: dueDate == null,
+        clearDueTime: dueDate == null,
         lastModified: _clock(),
       ),
     );
@@ -830,6 +1004,17 @@ class TodoController extends ChangeNotifier {
     if (!_categories.any((category) => category.id == categoryId)) {
       throw TodoNotFoundException(categoryId);
     }
+    if (input.recurrenceRule != null &&
+        input.startDate == null &&
+        input.dueDate == null) {
+      throw ArgumentError(
+        'A recurring task must have a start date or due date.',
+      );
+    }
+    final recurrenceRule = _anchorRecurrenceRule(
+      input.recurrenceRule,
+      input.startDate ?? input.dueDate,
+    );
     return Todo(
       id: id,
       title: input.title,
@@ -841,8 +1026,15 @@ class TodoController extends ChangeNotifier {
       startDate: input.startDate,
       dueDate: input.dueDate,
       startTime: input.startTime,
+      dueTime: input.dueTime,
       endTime: input.endTime,
       estimatedDuration: input.estimatedDuration,
+      isAllDay: input.isAllDay,
+      recurrenceRule: recurrenceRule,
+      recurrenceSeriesId:
+          input.recurrenceSeriesId ?? (recurrenceRule == null ? null : id),
+      occurrenceIndex: input.occurrenceIndex,
+      reminders: input.reminders,
       notes: input.notes,
       tags: assignedTags.map((tag) => tag.name).toList(),
       tagIds: assignedTags.map((tag) => tag.id).toList(),
@@ -888,6 +1080,94 @@ class TodoController extends ChangeNotifier {
       id = 'checklist-$timestamp-${++suffix}';
     }
     return id;
+  }
+
+  String _newReminderId() => _newManagementId('reminder');
+
+  RecurrenceRule? _anchorRecurrenceRule(
+    RecurrenceRule? rule,
+    DateTime? initialDate,
+  ) {
+    if (rule == null || initialDate == null || rule.anchorDay != null) {
+      return rule;
+    }
+    return rule.copyWith(
+      anchorMonth: initialDate.month,
+      anchorDay: initialDate.day,
+    );
+  }
+
+  Future<void> _createNextRecurringOccurrence(Todo completedTodo) async {
+    final rule = completedTodo.recurrenceRule;
+    final currentDate = completedTodo.startDate ?? completedTodo.dueDate;
+    final seriesId = completedTodo.recurrenceSeriesId;
+    if (rule == null || currentDate == null || seriesId == null) return;
+
+    final nextIndex = completedTodo.occurrenceIndex + 1;
+    if (!_schedulingService.canGenerateOccurrence(
+      rule: rule,
+      nextOccurrenceIndex: nextIndex,
+    )) {
+      return;
+    }
+    final occurrenceKey = '$seriesId:$nextIndex';
+    if (!_creatingOccurrenceKeys.add(occurrenceKey)) return;
+    try {
+      if (_todos.any(
+            (todo) =>
+                todo.recurrenceSeriesId == seriesId &&
+                todo.occurrenceIndex == nextIndex,
+          ) ||
+          _deletedTodos.any(
+            (todo) =>
+                todo.recurrenceSeriesId == seriesId &&
+                todo.occurrenceIndex == nextIndex,
+          )) {
+        return;
+      }
+      final nextDate = _schedulingService.nextOccurrence(currentDate, rule);
+      if (nextDate == null) return;
+
+      final hasStartDate = completedTodo.startDate != null;
+      final dueOffset = hasStartDate && completedTodo.dueDate != null
+          ? _schedulingService.calendarDayDifference(
+              completedTodo.startDate!,
+              completedTodo.dueDate!,
+            )
+          : 0;
+      final nextDueDate = completedTodo.dueDate == null
+          ? null
+          : hasStartDate
+          ? _schedulingService.addCalendarDays(nextDate, dueOffset)
+          : nextDate;
+      final reminders = completedTodo.reminders
+          .map(
+            (reminder) => TaskReminder(
+              id: _newReminderId(),
+              kind: reminder.kind,
+              anchor: reminder.anchor,
+              offset: reminder.offset,
+              isEnabled: reminder.isEnabled,
+            ),
+          )
+          .toList();
+      final input = TodoInput.fromTodo(completedTodo).copyWith(
+        status: TodoStatus.notStarted,
+        startDate: hasStartDate ? nextDate : null,
+        clearStartDate: !hasStartDate,
+        dueDate: nextDueDate,
+        clearDueDate: nextDueDate == null,
+        recurrenceSeriesId: seriesId,
+        occurrenceIndex: nextIndex,
+        reminders: reminders,
+      );
+      final nextTodo = _createTodo(input);
+      await _repository.addTodo(nextTodo);
+      _todos = [..._todos, nextTodo];
+      notifyListeners();
+    } finally {
+      _creatingOccurrenceKeys.remove(occurrenceKey);
+    }
   }
 
   String _newManagementId(String type) =>
@@ -961,12 +1241,6 @@ class TodoController extends ChangeNotifier {
   void _validateTransition(TodoStatus from, TodoStatus to) {
     if (!from.canTransitionTo(to)) {
       throw InvalidTodoTransitionException(from.label, to.label);
-    }
-  }
-
-  void _validateScheduleDates(DateTime? startDate, DateTime? dueDate) {
-    if (startDate != null && dueDate != null && dueDate.isBefore(startDate)) {
-      throw ArgumentError('Due date cannot be before the start date.');
     }
   }
 }

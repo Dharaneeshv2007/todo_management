@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../controllers/todo_controller.dart';
 import '../models/todo.dart';
+import '../models/calendar_view.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_input.dart';
 import '../models/task_category.dart';
@@ -253,7 +254,7 @@ class _HomeScreenState extends State<HomeScreen> {
       animation: _controller,
       builder: (context, _) {
         final todos = _controller.todos;
-        final visibleTodos = _controller.visibleTodos;
+        final visibleTodos = _controller.displayedTodos;
         final hasSearch = _controller.searchQuery.trim().isNotEmpty;
 
         return Scaffold(
@@ -287,8 +288,19 @@ class _HomeScreenState extends State<HomeScreen> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   children: [
+                    ...CalendarView.values.map(
+                      (view) => Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text(view.label),
+                          selected: _controller.calendarView == view,
+                          onSelected: (_) => _controller.setCalendarView(view),
+                        ),
+                      ),
+                    ),
+                    const VerticalDivider(width: 12),
                     FilterChip(
-                      label: const Text('All projects'),
+                      label: const Text('Project: All'),
                       selected: _controller.projectFilterId == null,
                       onSelected: (_) => _controller.setProjectFilter(null),
                     ),
@@ -301,7 +313,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             color: Color(project.colorValue),
                           ),
                           label: Text(
-                            '${project.name} (${project.taskCount(todos)})',
+                            'Project: ${project.name} (${project.taskCount(todos)})',
                           ),
                           selected: _controller.projectFilterId == project.id,
                           onSelected: (_) => _controller.setProjectFilter(
@@ -312,17 +324,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 48,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
+                    const VerticalDivider(width: 12),
                     FilterChip(
-                      label: const Text('All categories'),
+                      label: const Text('Category: All'),
                       selected: _controller.categoryFilterId == null,
                       onSelected: (_) => _controller.setCategoryFilter(null),
                     ),
@@ -334,7 +338,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             taskMetadataIcon(category.iconCodePoint),
                             color: Color(category.colorValue),
                           ),
-                          label: Text(category.name),
+                          label: Text('Category: ${category.name}'),
                           selected: _controller.categoryFilterId == category.id,
                           onSelected: (_) => _controller.setCategoryFilter(
                             _controller.categoryFilterId == category.id
@@ -344,18 +348,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                  ],
-                ),
-              ),
-              if (_controller.tags.isNotEmpty)
-                SizedBox(
-                  height: 48,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    children: [
+                    if (_controller.tags.isNotEmpty) ...[
+                      const VerticalDivider(width: 12),
                       FilterChip(
-                        label: const Text('All tags'),
+                        label: const Text('Tag: All'),
                         selected: _controller.tagFilterId == null,
                         onSelected: (_) => _controller.setTagFilter(null),
                       ),
@@ -374,8 +370,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ],
-                  ),
+                  ],
                 ),
+              ),
               SizedBox(
                 height: 44,
                 child: ListView(

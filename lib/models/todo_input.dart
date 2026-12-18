@@ -2,6 +2,8 @@ import 'todo.dart';
 import 'todo_category.dart';
 import 'todo_priority.dart';
 import 'todo_status.dart';
+import 'recurrence_rule.dart';
+import 'task_reminder.dart';
 
 class TodoInput {
   TodoInput({
@@ -13,8 +15,14 @@ class TodoInput {
     DateTime? startDate,
     DateTime? dueDate,
     this.startTime,
+    this.dueTime,
     this.endTime,
     this.estimatedDuration,
+    this.isAllDay = false,
+    this.recurrenceRule,
+    this.recurrenceSeriesId,
+    this.occurrenceIndex = 0,
+    List<TaskReminder> reminders = const [],
     String? notes,
     List<String> tags = const [],
     bool isImportant = false,
@@ -32,6 +40,7 @@ class TodoInput {
        notes = _normalizeOptionalText(notes),
        tags = List.unmodifiable(_normalizeTags(tags)),
        tagIds = List.unmodifiable(_normalizeTags(tagIds)),
+       reminders = List.unmodifiable(reminders),
        isImportant = isImportant || isPinned {
     if (this.title.isEmpty) {
       throw ArgumentError.value(title, 'title', 'Task title cannot be empty.');
@@ -46,8 +55,14 @@ class TodoInput {
       startDate: this.startDate,
       dueDate: this.dueDate,
       startTime: startTime,
+      dueTime: dueTime,
       endTime: endTime,
       estimatedDuration: estimatedDuration,
+      isAllDay: isAllDay,
+      recurrenceRule: recurrenceRule,
+      recurrenceSeriesId: recurrenceSeriesId,
+      occurrenceIndex: occurrenceIndex,
+      reminders: this.reminders,
       notes: this.notes,
       tags: this.tags,
       tagIds: this.tagIds,
@@ -69,8 +84,14 @@ class TodoInput {
       startDate: todo.startDate,
       dueDate: todo.dueDate,
       startTime: todo.startTime,
+      dueTime: todo.dueTime,
       endTime: todo.endTime,
       estimatedDuration: todo.estimatedDuration,
+      isAllDay: todo.isAllDay,
+      recurrenceRule: todo.recurrenceRule,
+      recurrenceSeriesId: todo.recurrenceSeriesId,
+      occurrenceIndex: todo.occurrenceIndex,
+      reminders: todo.reminders,
       notes: todo.notes,
       tags: todo.tags,
       tagIds: todo.tagIds,
@@ -91,6 +112,21 @@ class TodoInput {
     String? categoryId,
     List<String>? tagIds,
     bool? replaceProjectAssignment,
+    DateTime? startDate,
+    DateTime? dueDate,
+    bool clearStartDate = false,
+    bool clearDueDate = false,
+    Duration? startTime,
+    Duration? dueTime,
+    Duration? endTime,
+    Duration? estimatedDuration,
+    bool? isAllDay,
+    RecurrenceRule? recurrenceRule,
+    String? recurrenceSeriesId,
+    int? occurrenceIndex,
+    List<TaskReminder>? reminders,
+    bool clearRecurrenceRule = false,
+    bool clearRecurrenceSeriesId = false,
   }) {
     return TodoInput(
       title: title,
@@ -98,11 +134,21 @@ class TodoInput {
       status: status ?? this.status,
       priority: priority,
       category: category,
-      startDate: startDate,
-      dueDate: dueDate,
-      startTime: startTime,
-      endTime: endTime,
-      estimatedDuration: estimatedDuration,
+      startDate: clearStartDate ? null : startDate ?? this.startDate,
+      dueDate: clearDueDate ? null : dueDate ?? this.dueDate,
+      startTime: startTime ?? this.startTime,
+      dueTime: dueTime ?? this.dueTime,
+      endTime: endTime ?? this.endTime,
+      estimatedDuration: estimatedDuration ?? this.estimatedDuration,
+      isAllDay: isAllDay ?? this.isAllDay,
+      recurrenceRule: clearRecurrenceRule
+          ? null
+          : recurrenceRule ?? this.recurrenceRule,
+      recurrenceSeriesId: clearRecurrenceSeriesId
+          ? null
+          : recurrenceSeriesId ?? this.recurrenceSeriesId,
+      occurrenceIndex: occurrenceIndex ?? this.occurrenceIndex,
+      reminders: reminders ?? this.reminders,
       notes: notes,
       tags: tags,
       tagIds: tagIds ?? this.tagIds,
@@ -125,8 +171,14 @@ class TodoInput {
   final DateTime? startDate;
   final DateTime? dueDate;
   final Duration? startTime;
+  final Duration? dueTime;
   final Duration? endTime;
   final Duration? estimatedDuration;
+  final bool isAllDay;
+  final RecurrenceRule? recurrenceRule;
+  final String? recurrenceSeriesId;
+  final int occurrenceIndex;
+  final List<TaskReminder> reminders;
   final String? notes;
   final List<String> tags;
   final List<String> tagIds;
@@ -143,8 +195,11 @@ class TodoInput {
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
-  static DateTime? _dateOnly(DateTime? value) =>
-      value == null ? null : DateTime(value.year, value.month, value.day);
+  static DateTime? _dateOnly(DateTime? value) => value == null
+      ? null
+      : value.isUtc
+      ? DateTime.utc(value.year, value.month, value.day)
+      : DateTime(value.year, value.month, value.day);
 
   static List<String> _normalizeTags(List<String> values) {
     final uniqueTags = <String>{};

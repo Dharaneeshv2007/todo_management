@@ -17,6 +17,18 @@ times, estimates, notes, tags, important/favourite/pinned flags, duplication,
 quick actions, and undoable deletion. The task list includes overdue, due-today,
 upcoming, and recently modified views.
 
+Tasks support all-day scheduling, start and due times, estimated duration,
+completion timestamps, overdue detection, and quick rescheduling. Recurrence
+rules cover daily, weekday, weekly, selected weekdays, monthly, selected day of
+month, yearly, and custom intervals, with optional end dates or repetition
+limits. Completion creates the next occurrence in the same in-memory series;
+the original task is retained and generated occurrences are de-duplicated.
+Reminder rules can calculate multiple enabled reminder times per task, but
+actual notifications are not connected: the notification service is an
+explicitly unconfigured abstraction pending a platform plugin and permission
+integration. Calendar views include today, tomorrow, week, month, and upcoming
+deadlines.
+
 Tasks can also contain one level of subtasks. Subtasks support descriptions,
 statuses, priorities, due dates, editing, deletion, completion, and reordering.
 Checklist progress is displayed as a percentage and never changes the parent

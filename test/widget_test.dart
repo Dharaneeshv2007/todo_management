@@ -870,6 +870,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Take a walk'), findsOneWidget);
 
+    await tester.ensureVisible(find.byType(Checkbox));
     await tester.tap(find.byType(Checkbox));
     await tester.pumpAndSettle();
     expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);

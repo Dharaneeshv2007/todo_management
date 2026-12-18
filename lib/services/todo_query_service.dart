@@ -2,6 +2,7 @@ import '../models/todo.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_sort_option.dart';
 import '../models/todo_status.dart';
+import 'scheduling_service.dart';
 
 class TodoQueryService {
   const TodoQueryService();
@@ -60,11 +61,10 @@ class TodoQueryService {
         TodoFilterOption.mediumPriority ||
         TodoFilterOption.lowPriority ||
         TodoFilterOption.criticalPriority => todo.priority == filter.priority,
-        TodoFilterOption.overdue =>
-          todo.dueDate != null &&
-              _dateOnly(todo.dueDate!).isBefore(today) &&
-              todo.status != TodoStatus.completed &&
-              todo.status != TodoStatus.cancelled,
+        TodoFilterOption.overdue => const SchedulingService().isOverdue(
+          todo,
+          currentTime,
+        ),
         TodoFilterOption.dueToday =>
           todo.dueDate != null &&
               _dateOnly(todo.dueDate!) == today &&
