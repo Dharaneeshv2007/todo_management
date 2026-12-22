@@ -15,6 +15,7 @@ enum TodoCardAction {
   important,
   favourite,
   pin,
+  archive,
   delete,
 }
 
@@ -285,6 +286,10 @@ class TodoCard extends StatelessWidget {
             PopupMenuItem(
               value: TodoCardAction.pin,
               child: Text(todo.isPinned ? 'Unpin task' : 'Pin important task'),
+            ),
+            PopupMenuItem(
+              value: TodoCardAction.archive,
+              child: Text(todo.isArchived ? 'Unarchive task' : 'Archive task'),
             ),
             const PopupMenuItem(
               value: TodoCardAction.delete,

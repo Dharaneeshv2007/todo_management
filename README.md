@@ -17,6 +17,21 @@ times, estimates, notes, tags, important/favourite/pinned flags, duplication,
 quick actions, and undoable deletion. The task list includes overdue, due-today,
 upcoming, and recently modified views.
 
+Task organization includes case-insensitive search across titles, descriptions,
+categories, projects, tags, priorities, statuses, and due dates, plus a
+clearable in-memory recent-search list. Search, status/date/priority flags,
+project/category/tag selections, and sorting can be combined; filter
+configurations can be saved, applied, and removed for the current app session.
+Sort options include creation/update recency, due dates, priority, title,
+estimated duration, and completion state. Smart views include My Day, Next 7
+Days, Important, Favourites, Overdue, Recently Added, and Recently Completed.
+Tasks can be archived and excluded from the normal task list.
+
+The Eisenhower Matrix provides four manual quadrants and an Unassigned section.
+Users explicitly assign each task to a quadrant; the app does not infer or
+automatically assign urgency or importance. Search history and saved filters,
+like tasks and other app data, are in-memory only.
+
 Tasks support all-day scheduling, start and due times, estimated duration,
 completion timestamps, overdue detection, and quick rescheduling. Recurrence
 rules cover daily, weekday, weekly, selected weekdays, monthly, selected day of

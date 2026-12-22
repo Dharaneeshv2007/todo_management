@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/todo.dart';
+import '../models/eisenhower_quadrant.dart';
 import '../models/todo_category.dart';
 import '../models/checklist_template.dart';
 import '../models/task_category.dart';
@@ -10,6 +11,7 @@ import '../models/calendar_view.dart';
 import '../models/recurrence_rule.dart';
 import '../models/task_reminder.dart';
 import '../models/todo_filter_option.dart';
+import '../models/todo_filter_configuration.dart';
 import '../models/todo_input.dart';
 import '../models/todo_priority.dart';
 import '../models/todo_sort_option.dart';
@@ -368,6 +370,10 @@ class TodoController extends ChangeNotifier {
   final List<TaskCategory> _categories = [...TaskCategory.predefined];
   final List<TodoTag> _tags = [];
   String _searchQuery = '';
+  final List<String> _recentSearches = [];
+  final List<SavedTodoFilter> _savedFilters = [];
+  final Set<TodoFilterOption> _advancedFilters = {};
+  int _savedFilterSequence = 0;
   TodoFilterOption _filter = TodoFilterOption.all;
   TodoSortOption _sort = TodoSortOption.defaultOrder;
   bool _isLoading = false;
@@ -393,6 +399,9 @@ class TodoController extends ChangeNotifier {
   List<ChecklistTemplate> get checklistTemplates =>
       List<ChecklistTemplate>.unmodifiable(_checklistTemplates);
   String get searchQuery => _searchQuery;
+  List<String> get recentSearches => List.unmodifiable(_recentSearches);
+  List<SavedTodoFilter> get savedFilters => List.unmodifiable(_savedFilters);
+  Set<TodoFilterOption> get advancedFilters => Set.unmodifiable(_advancedFilters);
   TodoFilterOption get filter => _filter;
   TodoSortOption get sort => _sort;
   CalendarView get calendarView => _calendarView;
@@ -423,29 +432,21 @@ class TodoController extends ChangeNotifier {
     final projectNames = {
       for (final project in _projects) project.id: project.name,
     };
+    final tagNames = {for (final tag in _tags) tag.id: tag.name};
     return _queryService
         .query(
           todos: _todos,
           searchQuery: _searchQuery,
           filter: _filter,
+          filters: _advancedFilters,
           sort: _sort,
           now: _clock(),
           categoryNames: categoryNames,
           projectNames: projectNames,
-        )
-        .where(
-          (todo) =>
-              (_projectFilterId == null ||
-                  todo.projectId == _projectFilterId) &&
-              (_categoryFilterId == null ||
-                  _effectiveCategoryId(todo) == _categoryFilterId) &&
-              (_tagFilterId == null ||
-                  todo.tagIds.contains(_tagFilterId) ||
-                  todo.tags.any(
-                    (name) =>
-                        _tagById(_tagFilterId!)?.name.toLowerCase() ==
-                        name.toLowerCase(),
-                  )),
+          tagNames: tagNames,
+          projectFilterId: _projectFilterId,
+          categoryFilterId: _categoryFilterId,
+          tagFilterId: _tagFilterId,
         )
         .toList();
   }
@@ -472,6 +473,7 @@ class TodoController extends ChangeNotifier {
   List<Todo> get upcomingTodos => _query(TodoFilterOption.upcoming);
   List<Todo> get recentlyModifiedTodos =>
       _query(TodoFilterOption.recentlyModified);
+  List<Todo> todosForFilter(TodoFilterOption value) => _query(value);
 
   List<Todo> _query(TodoFilterOption filter) =>
       _queryService.query(todos: _todos, filter: filter, now: _clock());
@@ -518,6 +520,95 @@ class TodoController extends ChangeNotifier {
       return;
     }
     _searchQuery = value;
+    notifyListeners();
+  }
+
+  void recordSearch() {
+    final value = _searchQuery.trim();
+    if (value.isEmpty) return;
+    _recentSearches.removeWhere(
+      (search) => search.toLowerCase() == value.toLowerCase(),
+    );
+    _recentSearches.insert(0, value);
+    if (_recentSearches.length > 10) _recentSearches.removeLast();
+    notifyListeners();
+  }
+
+  void clearSearchHistory() {
+    if (_recentSearches.isEmpty) return;
+    _recentSearches.clear();
+    notifyListeners();
+  }
+
+  void toggleAdvancedFilter(TodoFilterOption value) {
+    if (value == TodoFilterOption.all) return;
+    if (!_advancedFilters.add(value)) _advancedFilters.remove(value);
+    notifyListeners();
+  }
+
+  void setAdvancedFilters(Set<TodoFilterOption> values) {
+    _advancedFilters
+      ..clear()
+      ..addAll(values.where((value) => value != TodoFilterOption.all));
+    notifyListeners();
+  }
+
+  void clearAllFilters() {
+    _filter = TodoFilterOption.all;
+    _advancedFilters.clear();
+    _projectFilterId = null;
+    _categoryFilterId = null;
+    _tagFilterId = null;
+    _calendarView = CalendarView.all;
+    notifyListeners();
+  }
+
+  SavedTodoFilter saveCurrentFilter(String name) {
+    final trimmedName = name.trim();
+    if (trimmedName.isEmpty) {
+      throw ArgumentError.value(name, 'name', 'Filter name cannot be empty.');
+    }
+    if (_savedFilters.any(
+      (saved) => saved.name.toLowerCase() == trimmedName.toLowerCase(),
+    )) {
+      throw ArgumentError.value(name, 'name', 'Filter name already exists.');
+    }
+    final saved = SavedTodoFilter(
+      id: 'saved-filter-${++_savedFilterSequence}',
+      name: trimmedName,
+      configuration: TodoFilterConfiguration(
+        filter: _filter,
+        filters: _advancedFilters,
+        sort: _sort,
+        projectId: _projectFilterId,
+        categoryId: _categoryFilterId,
+        tagId: _tagFilterId,
+      ),
+    );
+    _savedFilters.add(saved);
+    notifyListeners();
+    return saved;
+  }
+
+  void applySavedFilter(String id) {
+    final saved = _savedFilters.where((item) => item.id == id).firstOrNull;
+    if (saved == null) throw TodoNotFoundException(id);
+    final configuration = saved.configuration;
+    _filter = configuration.filter;
+    _advancedFilters
+      ..clear()
+      ..addAll(configuration.filters);
+    _sort = configuration.sort;
+    _projectFilterId = configuration.projectId;
+    _categoryFilterId = configuration.categoryId;
+    _tagFilterId = configuration.tagId;
+    notifyListeners();
+  }
+
+  void deleteSavedFilter(String id) {
+    final index = _savedFilters.indexWhere((item) => item.id == id);
+    if (index == -1) throw TodoNotFoundException(id);
+    _savedFilters.removeAt(index);
     notifyListeners();
   }
 
@@ -599,7 +690,10 @@ class TodoController extends ChangeNotifier {
     final existingTodo = _todos[index];
     _validateTransition(existingTodo.status, input.status);
     final updatedTodo = _fromInput(id, input, lastModified: _clock()).copyWith(
+      createdAt: existingTodo.createdAt,
       subtasks: existingTodo.subtasks,
+      isArchived: existingTodo.isArchived,
+      matrixQuadrant: existingTodo.matrixQuadrant,
       projectId: input.replaceProjectAssignment
           ? input.projectId
           : input.projectId ?? existingTodo.projectId,
@@ -920,6 +1014,29 @@ class TodoController extends ChangeNotifier {
       todo.copyWith(
         isPinned: value,
         isImportant: value || todo.isImportant,
+        lastModified: _clock(),
+      ),
+    );
+  }
+
+  Future<void> setArchived(String id, bool value) async {
+    final todo = _findTodo(id);
+    await _update(
+      id,
+      todo.copyWith(isArchived: value, lastModified: _clock()),
+    );
+  }
+
+  Future<void> assignMatrixQuadrant(
+    String id,
+    EisenhowerQuadrant? quadrant,
+  ) async {
+    final todo = _findTodo(id);
+    await _update(
+      id,
+      todo.copyWith(
+        matrixQuadrant: quadrant,
+        clearMatrixQuadrant: quadrant == null,
         lastModified: _clock(),
       ),
     );

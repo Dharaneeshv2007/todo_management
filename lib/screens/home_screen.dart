@@ -18,6 +18,7 @@ import '../widgets/todo_stats.dart';
 import '../widgets/task_metadata_icon.dart';
 import 'add_todo_screen.dart';
 import 'edit_todo_screen.dart';
+import 'eisenhower_matrix_screen.dart';
 import 'task_management_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -207,6 +208,10 @@ class _HomeScreenState extends State<HomeScreen> {
         await _runMutation(
           () => _controller.setPinned(todo.id, !todo.isPinned),
         );
+      case TodoCardAction.archive:
+        await _runMutation(
+          () => _controller.setArchived(todo.id, !todo.isArchived),
+        );
       case TodoCardAction.delete:
         await _confirmDelete(todo);
     }
@@ -248,6 +253,155 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _showAdvancedFilters() async {
+    final selected = Set<TodoFilterOption>.of(_controller.advancedFilters)
+      ..remove(_controller.filter);
+    final options = TodoFilterOption.values.where(
+      (option) =>
+          option != TodoFilterOption.all && option != _controller.filter,
+    );
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Combine filters'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: options
+                    .map(
+                      (option) => FilterChip(
+                        label: Text(option.label),
+                        selected: selected.contains(option),
+                        onSelected: (enabled) {
+                          setDialogState(() {
+                            if (enabled) {
+                              selected.add(option);
+                            } else {
+                              selected.remove(option);
+                            }
+                          });
+                          _controller.setAdvancedFilters(selected);
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                selected.clear();
+                _controller.setAdvancedFilters(selected);
+                setDialogState(() {});
+              },
+              child: const Text('Clear custom filters'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _manageSavedFilters() async {
+    final nameController = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Saved filter configurations'),
+          content: SizedBox(
+            width: 440,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: nameController,
+                        decoration: const InputDecoration(
+                          labelText: 'Configuration name',
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Save current filters',
+                      icon: const Icon(Icons.save_outlined),
+                      onPressed: () {
+                        try {
+                          _controller.saveCurrentFilter(nameController.text);
+                          nameController.clear();
+                          setDialogState(() {});
+                        } on ArgumentError catch (error) {
+                          _showMessage(
+                            error.message?.toString() ??
+                                'Could not save this filter.',
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const Divider(),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: _controller.savedFilters
+                        .map(
+                          (saved) => ListTile(
+                            title: Text(saved.name),
+                            subtitle: Text(
+                              '${saved.configuration.filter.label} · '
+                              '${saved.configuration.sort.label}',
+                            ),
+                            onTap: () {
+                              _controller.applySavedFilter(saved.id);
+                              Navigator.pop(context);
+                            },
+                            trailing: IconButton(
+                              tooltip: 'Delete saved filter',
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () {
+                                _controller.deleteSavedFilter(saved.id);
+                                setDialogState(() {});
+                              },
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+  }
+
+  Future<void> _openMatrix() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (context) => EisenhowerMatrixScreen(controller: _controller),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -276,6 +430,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Quick task',
                 onPressed: _quickAddTodo,
                 icon: const Icon(Icons.flash_on),
+              ),
+              IconButton(
+                tooltip: 'Eisenhower Matrix',
+                onPressed: _openMatrix,
+                icon: const Icon(Icons.grid_view),
               ),
             ],
           ),
@@ -379,46 +538,40 @@ class _HomeScreenState extends State<HomeScreen> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   children: [
-                    _TaskViewChip(
-                      label: 'Overdue',
-                      count: _controller.overdueTodos.length,
-                      selected: _controller.filter == TodoFilterOption.overdue,
-                      onTap: () => _controller.setFilter(
-                        _controller.filter == TodoFilterOption.overdue
-                            ? TodoFilterOption.all
-                            : TodoFilterOption.overdue,
+                    ...[
+                      (TodoFilterOption.all, 'All Tasks'),
+                      (TodoFilterOption.myDay, 'My Day'),
+                      (TodoFilterOption.nextSevenDays, 'Next 7 Days'),
+                      (TodoFilterOption.important, 'Important'),
+                      (TodoFilterOption.favourites, 'Favourites'),
+                      (TodoFilterOption.overdue, 'Overdue'),
+                      (TodoFilterOption.recentlyAdded, 'Recently Added'),
+                      (
+                        TodoFilterOption.recentlyCompleted,
+                        'Recently Completed',
                       ),
-                    ),
-                    _TaskViewChip(
-                      label: 'Due today',
-                      count: _controller.dueTodayTodos.length,
-                      selected: _controller.filter == TodoFilterOption.dueToday,
-                      onTap: () => _controller.setFilter(
-                        _controller.filter == TodoFilterOption.dueToday
-                            ? TodoFilterOption.all
-                            : TodoFilterOption.dueToday,
-                      ),
-                    ),
-                    _TaskViewChip(
-                      label: 'Upcoming',
-                      count: _controller.upcomingTodos.length,
-                      selected: _controller.filter == TodoFilterOption.upcoming,
-                      onTap: () => _controller.setFilter(
-                        _controller.filter == TodoFilterOption.upcoming
-                            ? TodoFilterOption.all
-                            : TodoFilterOption.upcoming,
-                      ),
-                    ),
-                    _TaskViewChip(
-                      label: 'Recently modified',
-                      count: _controller.recentlyModifiedTodos.length,
-                      selected:
-                          _controller.filter ==
-                          TodoFilterOption.recentlyModified,
-                      onTap: () => _controller.setFilter(
-                        _controller.filter == TodoFilterOption.recentlyModified
-                            ? TodoFilterOption.all
-                            : TodoFilterOption.recentlyModified,
+                    ].map(
+                      (view) => _TaskViewChip(
+                        label: view.$2,
+                        count: view.$1 == TodoFilterOption.all
+                            ? _controller.todos
+                                  .where((todo) => !todo.isArchived)
+                                  .length
+                            : _controller
+                                  .todosForFilter(view.$1)
+                                  .length,
+                        selected: _controller.filter == view.$1,
+                        onTap: () {
+                          if (view.$1 == TodoFilterOption.all) {
+                            _controller.clearAllFilters();
+                          } else {
+                            _controller.setFilter(
+                              _controller.filter == view.$1
+                                  ? TodoFilterOption.all
+                                  : view.$1,
+                            );
+                          }
+                        },
                       ),
                     ),
                   ],
@@ -427,6 +580,17 @@ class _HomeScreenState extends State<HomeScreen> {
               TodoSearch(
                 controller: _searchController,
                 onChanged: _controller.setSearchQuery,
+                recentSearches: _controller.recentSearches,
+                onSubmitted: (_) => _controller.recordSearch(),
+                onSelectRecent: (value) {
+                  _searchController.text = value;
+                  _searchController.selection = TextSelection.collapsed(
+                    offset: value.length,
+                  );
+                  _controller.setSearchQuery(value);
+                  _controller.recordSearch();
+                },
+                onClearHistory: _controller.clearSearchHistory,
               ),
               TodoFilter(
                 selectedFilter: _controller.filter,
@@ -435,6 +599,31 @@ class _HomeScreenState extends State<HomeScreen> {
               TodoSort(
                 selectedSort: _controller.sort,
                 onSortChanged: _controller.setSort,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: _showAdvancedFilters,
+                      icon: const Icon(Icons.tune),
+                      label: Text(
+                        'Combine (${_controller.advancedFilters.length})',
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _controller.clearAllFilters,
+                      icon: const Icon(Icons.filter_alt_off),
+                      label: const Text('Clear filters'),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      tooltip: 'Saved filter configurations',
+                      onPressed: _manageSavedFilters,
+                      icon: const Icon(Icons.bookmarks_outlined),
+                    ),
+                  ],
+                ),
               ),
               const Divider(),
               if (_controller.loadError != null)

@@ -13,10 +13,17 @@ enum TodoFilterOption {
   criticalPriority('Critical Priority'),
   overdue('Overdue'),
   dueToday('Due Today'),
+  tomorrow('Tomorrow'),
   upcoming('Upcoming'),
   recentlyModified('Recently Modified'),
   important('Important'),
-  favourites('Favourites');
+  favourites('Favourites'),
+  pinned('Pinned'),
+  archived('Archived'),
+  myDay('My Day'),
+  nextSevenDays('Next 7 Days'),
+  recentlyAdded('Recently Added'),
+  recentlyCompleted('Recently Completed');
 
   const TodoFilterOption(this.label);
 
@@ -44,6 +51,13 @@ enum TodoFilterOption {
       case TodoFilterOption.recentlyModified:
       case TodoFilterOption.important:
       case TodoFilterOption.favourites:
+      case TodoFilterOption.tomorrow:
+      case TodoFilterOption.pinned:
+      case TodoFilterOption.archived:
+      case TodoFilterOption.myDay:
+      case TodoFilterOption.nextSevenDays:
+      case TodoFilterOption.recentlyAdded:
+      case TodoFilterOption.recentlyCompleted:
         return null;
     }
   }

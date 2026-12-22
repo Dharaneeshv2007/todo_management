@@ -1,6 +1,7 @@
 import 'todo_category.dart';
 import 'todo_priority.dart';
 import 'todo_status.dart';
+import 'eisenhower_quadrant.dart';
 import 'subtask.dart';
 import 'recurrence_rule.dart';
 import 'task_reminder.dart';
@@ -31,6 +32,9 @@ class Todo {
     bool isImportant = false,
     this.isFavourite = false,
     this.isPinned = false,
+    this.isArchived = false,
+    this.matrixQuadrant,
+    DateTime? createdAt,
     DateTime? lastModified,
     List<Subtask> subtasks = const [],
     this.projectId,
@@ -48,6 +52,7 @@ class Todo {
        reminders = List.unmodifiable(reminders),
        subtasks = List.unmodifiable(subtasks),
        isImportant = isImportant || isPinned,
+       createdAt = createdAt ?? lastModified ?? DateTime.now(),
        lastModified = lastModified ?? DateTime.now() {
     if (id.trim().isEmpty) {
       throw ArgumentError.value(id, 'id', 'Task ID cannot be empty.');
@@ -104,6 +109,9 @@ class Todo {
   final bool isImportant;
   final bool isFavourite;
   final bool isPinned;
+  final bool isArchived;
+  final EisenhowerQuadrant? matrixQuadrant;
+  final DateTime createdAt;
   final DateTime lastModified;
 
   bool get completed => status == TodoStatus.completed;
@@ -143,6 +151,9 @@ class Todo {
     bool? isImportant,
     bool? isFavourite,
     bool? isPinned,
+    bool? isArchived,
+    EisenhowerQuadrant? matrixQuadrant,
+    DateTime? createdAt,
     DateTime? lastModified,
     List<Subtask>? subtasks,
     String? projectId,
@@ -160,6 +171,7 @@ class Todo {
     bool clearActualCompletedAt = false,
     bool clearRecurrenceRule = false,
     bool clearRecurrenceSeriesId = false,
+    bool clearMatrixQuadrant = false,
   }) {
     return Todo(
       id: id,
@@ -197,6 +209,11 @@ class Todo {
       isImportant: isImportant ?? this.isImportant,
       isFavourite: isFavourite ?? this.isFavourite,
       isPinned: isPinned ?? this.isPinned,
+      isArchived: isArchived ?? this.isArchived,
+      matrixQuadrant: clearMatrixQuadrant
+          ? null
+          : matrixQuadrant ?? this.matrixQuadrant,
+      createdAt: createdAt ?? this.createdAt,
       lastModified: lastModified ?? this.lastModified,
     );
   }
