@@ -32,6 +32,13 @@ Users explicitly assign each task to a quadrant; the app does not infer or
 automatically assign urgency or importance. Search history and saved filters,
 like tasks and other app data, are in-memory only.
 
+Productivity tools include a lifecycle-aware Pomodoro timer (25-minute focus,
+5-minute short break, 15-minute long break, and custom sessions), task-linked
+focus records, pausable task time tracking, daily task plans, daily/weekly
+targets, completion metrics, and productive-day and goal streaks. Timers pause
+when the app is backgrounded or the productivity screen is closed. All
+productivity records and plans are in-memory and are cleared when the app ends.
+
 Tasks support all-day scheduling, start and due times, estimated duration,
 completion timestamps, overdue detection, and quick rescheduling. Recurrence
 rules cover daily, weekday, weekly, selected weekdays, monthly, selected day of

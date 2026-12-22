@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../controllers/todo_controller.dart';
+import '../controllers/productivity_controller.dart';
 import '../models/todo.dart';
 import '../models/calendar_view.dart';
 import '../models/todo_filter_option.dart';
@@ -20,11 +21,17 @@ import 'add_todo_screen.dart';
 import 'edit_todo_screen.dart';
 import 'eisenhower_matrix_screen.dart';
 import 'task_management_screen.dart';
+import 'productivity_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.controller});
+  const HomeScreen({
+    super.key,
+    required this.controller,
+    required this.productivityController,
+  });
 
   final TodoController controller;
+  final ProductivityController productivityController;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -435,6 +442,19 @@ class _HomeScreenState extends State<HomeScreen> {
                 tooltip: 'Eisenhower Matrix',
                 onPressed: _openMatrix,
                 icon: const Icon(Icons.grid_view),
+              ),
+              IconButton(
+                tooltip: 'Productivity and focus',
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => ProductivityScreen(
+                      todoController: _controller,
+                      productivityController: widget.productivityController,
+                    ),
+                  ),
+                ),
+                icon: const Icon(Icons.timer_outlined),
               ),
             ],
           ),
