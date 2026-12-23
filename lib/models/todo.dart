@@ -117,8 +117,11 @@ class Todo {
   bool get completed => status == TodoStatus.completed;
   int get completedSubtaskCount =>
       subtasks.where((subtask) => subtask.completed).length;
+  int get activeSubtaskCount => subtasks
+      .where((subtask) => subtask.status != TodoStatus.cancelled)
+      .length;
   double get progress =>
-      subtasks.isEmpty ? 0 : completedSubtaskCount / subtasks.length;
+      activeSubtaskCount == 0 ? 0 : completedSubtaskCount / activeSubtaskCount;
   int get progressPercentage => (progress * 100).round();
   DateTime? get startAt =>
       startDate == null ? null : _combine(startDate!, startTime);

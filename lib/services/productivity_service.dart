@@ -324,6 +324,7 @@ class ProductivityService {
         .where(
           (task) =>
               plan.taskIds.contains(task.id) &&
+              !task.isArchived &&
               task.status != TodoStatus.completed &&
               task.status != TodoStatus.cancelled,
         )
@@ -333,7 +334,12 @@ class ProductivityService {
   double dailyPlanCompletion(Iterable<Todo> todos, {DateTime? date}) {
     final plan = dailyPlan(date);
     if (plan.taskIds.isEmpty) return 0;
-    final tasks = todos.where((task) => plan.taskIds.contains(task.id));
+    final tasks = todos.where(
+      (task) =>
+          plan.taskIds.contains(task.id) &&
+          !task.isArchived &&
+          task.status != TodoStatus.cancelled,
+    );
     final total = tasks.length;
     if (total == 0) return 0;
     return tasks.where((task) => task.status == TodoStatus.completed).length /

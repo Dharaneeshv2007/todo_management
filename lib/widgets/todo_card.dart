@@ -117,7 +117,7 @@ class TodoCard extends StatelessWidget {
               if (todo.subtasks.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Checklist: ${todo.completedSubtaskCount}/${todo.subtasks.length}'
+                  'Checklist: ${todo.completedSubtaskCount}/${todo.activeSubtaskCount}'
                   ' · ${todo.progressPercentage}%',
                 ),
                 const SizedBox(height: 4),

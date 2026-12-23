@@ -189,6 +189,52 @@ void main() {
       service.dispose();
     });
 
+    test('daily plans exclude archived and cancelled tasks', () {
+      final today = DateTime(2026, 12, 22);
+      final completed = _task(id: 'completed', completedAt: today);
+      final archived = _task(
+        id: 'archived',
+        completedAt: today,
+      ).copyWith(isArchived: true);
+      final cancelled = Todo(
+        id: 'cancelled',
+        title: 'Cancelled',
+        description: '',
+        status: TodoStatus.cancelled,
+        priority: TodoPriority.low,
+        category: TodoCategory.general,
+      );
+      final pending = Todo(
+        id: 'pending',
+        title: 'Pending',
+        description: '',
+        priority: TodoPriority.low,
+        category: TodoCategory.general,
+      );
+      final service = ProductivityService(
+        clock: () => today,
+        startTicker: false,
+      );
+      for (final task in [completed, archived, cancelled, pending]) {
+        service.setDailyPlanTask(task.id, true);
+      }
+
+      expect(
+        service.dailyPlanCompletion([completed, archived, cancelled, pending]),
+        0.5,
+      );
+      expect(
+        service.unfinishedPlannedTasks([
+          completed,
+          archived,
+          cancelled,
+          pending,
+        ]),
+        [pending],
+      );
+      service.dispose();
+    });
+
     test('calculates day, Monday-based week, month, goals and streaks', () {
       final today = DateTime(2026, 12, 23);
       final tasks = [

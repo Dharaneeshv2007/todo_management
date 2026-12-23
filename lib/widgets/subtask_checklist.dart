@@ -159,7 +159,7 @@ class SubtaskChecklist extends StatelessWidget {
               )
             else ...[
               Text(
-                '${parent.completedSubtaskCount}/${parent.subtasks.length} complete'
+                '${parent.completedSubtaskCount}/${parent.activeSubtaskCount} complete'
                 ' · ${parent.progressPercentage}%',
               ),
               const SizedBox(height: 8),

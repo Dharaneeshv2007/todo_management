@@ -161,9 +161,10 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
       animation: Listenable.merge([_productivity, _todos]),
       builder: (context, _) {
         final service = _productivity.service;
-        final tasks = _todos.todos;
+        final allTasks = _todos.todos;
+        final tasks = allTasks.where((task) => !task.isArchived).toList();
         final plan = service.dailyPlan();
-        final metrics = service.metrics(tasks);
+        final metrics = service.metrics(allTasks);
         final now = DateTime.now();
         final range = _selectedRangePreset == ProductivityRangePreset.custom
             ? _customRange ??
@@ -173,7 +174,7 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
                   )
             : ProductivityDateRange.forPreset(_selectedRangePreset, now);
         final analytics = const ProductivityAnalyticsService().analyze(
-          todos: tasks,
+          todos: allTasks,
           trashedTodos: _todos.deletedTodos,
           projects: _todos.projects,
           categories: _todos.categories,

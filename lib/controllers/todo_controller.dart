@@ -143,9 +143,7 @@ class TodoController extends ChangeNotifier {
           (todo) => todo.copyWith(clearProject: true, lastModified: _clock()),
         )
         .toList();
-    for (final todo in affected) {
-      await _repository.updateTodo(todo);
-    }
+    await _persistTaskUpdatesAtomically(affected);
     for (final todo in affected) {
       final todoIndex = _todos.indexWhere((item) => item.id == todo.id);
       final previousTodo = _todos[todoIndex];
@@ -263,9 +261,7 @@ class TodoController extends ChangeNotifier {
           ),
         )
         .toList();
-    for (final todo in updatedTodos) {
-      await _repository.updateTodo(todo);
-    }
+    await _persistTaskUpdatesAtomically(updatedTodos);
     for (final todo in updatedTodos) {
       final index = _todos.indexWhere((item) => item.id == todo.id);
       final previousTodo = _todos[index];
@@ -309,9 +305,7 @@ class TodoController extends ChangeNotifier {
           ),
         )
         .toList();
-    for (final todo in updatedTodos) {
-      await _repository.updateTodo(todo);
-    }
+    await _persistTaskUpdatesAtomically(updatedTodos);
     for (final todo in updatedTodos) {
       final index = _todos.indexWhere((item) => item.id == todo.id);
       final previousTodo = _todos[index];
@@ -439,19 +433,29 @@ class TodoController extends ChangeNotifier {
   bool get isLoading => _isLoading;
   String? get loadError => _loadError;
   List<ScheduledReminder> get scheduledReminders =>
-      _reminderScheduleService.calculate(_todos);
+      _reminderScheduleService.calculate(
+        _todos.where(
+          (todo) =>
+              !todo.isArchived &&
+              !todo.completed &&
+              todo.status != TodoStatus.cancelled,
+        ),
+      );
   List<Todo> get tasksScheduledToday =>
-      _calendarScheduleService.forDay(_todos, _clock());
+      _calendarScheduleService.forDay(_unarchivedTodos, _clock());
   List<Todo> get tasksScheduledTomorrow => _calendarScheduleService.forDay(
-    _todos,
+    _unarchivedTodos,
     _schedulingService.addCalendarDays(_clock(), 1),
   );
   List<Todo> get weeklySchedule =>
-      _calendarScheduleService.forWeek(_todos, _clock());
+      _calendarScheduleService.forWeek(_unarchivedTodos, _clock());
   List<Todo> get monthlySchedule =>
-      _calendarScheduleService.forMonth(_todos, _clock());
-  List<Todo> get upcomingDeadlines =>
-      _calendarScheduleService.upcomingDeadlines(_todos, now: _clock());
+      _calendarScheduleService.forMonth(_unarchivedTodos, _clock());
+  List<Todo> get upcomingDeadlines => _calendarScheduleService
+      .upcomingDeadlines(_unarchivedTodos, now: _clock());
+
+  List<Todo> get _unarchivedTodos =>
+      _todos.where((todo) => !todo.isArchived).toList();
 
   List<Todo> get visibleTodos {
     final categoryNames = {
@@ -663,14 +667,18 @@ class TodoController extends ChangeNotifier {
   }
 
   Future<Todo> addTodo(TodoInput input) async {
-    final before = _captureSnapshot();
-    final task = _createTodo(input);
-    await _repository.addTodo(task);
-    _todos = [..._todos, task];
-    _recordTaskOperation('Create task', before);
-    _recordActivity(task, TaskActivityType.created);
-    notifyListeners();
-    return task;
+    return _runAtomicTaskOperation('Create task', () async {
+      final task = _createTodo(input);
+      await _repository.addTodo(task);
+      _todos = [..._todos, task];
+      _recordActivity(task, TaskActivityType.created);
+      if (task.completed) {
+        _recordActivity(task, TaskActivityType.completed);
+        await _createNextRecurringOccurrence(task);
+      }
+      notifyListeners();
+      return task;
+    });
   }
 
   Future<Todo> createQuickTask(String title) => addTodo(
@@ -747,7 +755,9 @@ class TodoController extends ChangeNotifier {
       clearProject: input.replaceProjectAssignment && input.projectId == null,
       categoryId: input.categoryId ?? existingTodo.categoryId,
       actualCompletedAt: input.status == TodoStatus.completed
-          ? existingTodo.actualCompletedAt ?? _clock()
+          ? existingTodo.status == TodoStatus.completed
+                ? existingTodo.actualCompletedAt
+                : _clock()
           : null,
       clearActualCompletedAt: input.status != TodoStatus.completed,
       clearRecurrenceSeriesId: input.recurrenceRule == null,
@@ -1287,6 +1297,7 @@ class TodoController extends ChangeNotifier {
     Iterable<String> ids,
     Iterable<String> tagNames,
   ) => _runBulkOperation('Add tags to selected tasks', () async {
+    final taskIds = _uniqueIds(ids);
     final names = tagNames
         .map((name) => name.trim())
         .where((name) => name.isNotEmpty)
@@ -1303,7 +1314,7 @@ class TodoController extends ChangeNotifier {
       );
     }
     final tags = names.map(_findOrCreateTag).toList();
-    for (final id in _uniqueIds(ids)) {
+    for (final id in taskIds) {
       final todo = _findTodo(id);
       final tagIds = {...todo.tagIds, ...tags.map((tag) => tag.id)}.toList();
       final taskTags = {...todo.tags, ...tags.map((tag) => tag.name)}.toList();
@@ -1314,8 +1325,13 @@ class TodoController extends ChangeNotifier {
     }
   });
 
-  Todo _createTodo(TodoInput input) =>
-      _fromInput(_newId(), input, lastModified: _clock());
+  Todo _createTodo(TodoInput input) {
+    final now = _clock();
+    final todo = _fromInput(_newId(), input, lastModified: now);
+    return todo.status == TodoStatus.completed
+        ? todo.copyWith(actualCompletedAt: now)
+        : todo;
+  }
 
   Todo _fromInput(
     String id,
@@ -1326,13 +1342,6 @@ class TodoController extends ChangeNotifier {
         !_projects.any((project) => project.id == input.projectId)) {
       throw TodoNotFoundException(input.projectId!);
     }
-    final assignedTags = input.tagIds.isNotEmpty
-        ? input.tagIds.map((id) {
-            final tag = _tagById(id);
-            if (tag == null) throw TodoNotFoundException(id);
-            return tag;
-          }).toList()
-        : input.tags.map(_findOrCreateTag).toList();
     final categoryId = input.categoryId ?? input.category.name;
     if (!_categories.any((category) => category.id == categoryId)) {
       throw TodoNotFoundException(categoryId);
@@ -1344,6 +1353,13 @@ class TodoController extends ChangeNotifier {
         'A recurring task must have a start date or due date.',
       );
     }
+    final assignedTags = input.tagIds.isNotEmpty
+        ? input.tagIds.map((id) {
+            final tag = _tagById(id);
+            if (tag == null) throw TodoNotFoundException(id);
+            return tag;
+          }).toList()
+        : input.tags.map(_findOrCreateTag).toList();
     final recurrenceRule = _anchorRecurrenceRule(
       input.recurrenceRule,
       input.startDate ?? input.dueDate,
@@ -1578,6 +1594,25 @@ class TodoController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _persistTaskUpdatesAtomically(List<Todo> updatedTodos) async {
+    final originals = {
+      for (final updated in updatedTodos)
+        updated.id: _todos.firstWhere((todo) => todo.id == updated.id),
+    };
+    final persistedIds = <String>[];
+    try {
+      for (final updated in updatedTodos) {
+        await _repository.updateTodo(updated);
+        persistedIds.add(updated.id);
+      }
+    } catch (_) {
+      for (final id in persistedIds.reversed) {
+        await _repository.updateTodo(originals[id]!);
+      }
+      rethrow;
+    }
+  }
+
   _TaskSnapshot _captureSnapshot() => _TaskSnapshot(
     active: _todos,
     trashed: _deletedTodos,
@@ -1600,27 +1635,32 @@ class TodoController extends ChangeNotifier {
     _redoStack.clear();
   }
 
-  Future<void> _runAtomicTaskOperation(
+  Future<T> _runAtomicTaskOperation<T>(
     String label,
-    Future<void> Function() action,
+    Future<T> Function() action,
   ) async {
     if (_batchSnapshot != null) {
-      await action();
-      return;
+      return action();
     }
     final before = _captureSnapshot();
+    final tagsBefore = List<TodoTag>.of(_tags);
     final eventCount = _activityHistory.length;
     _batchSnapshot = before;
     try {
-      await action();
+      final result = await action();
       final after = _captureSnapshot();
       _batchSnapshot = null;
       _trimActivityHistory();
       if (!_snapshotMatches(before, after)) _recordTaskOperation(label, before);
+      return result;
     } catch (_) {
       _batchSnapshot = null;
       _activityHistory.removeRange(eventCount, _activityHistory.length);
       await _applySnapshot(before);
+      _tags
+        ..clear()
+        ..addAll(tagsBefore);
+      notifyListeners();
       rethrow;
     }
   }
@@ -1633,6 +1673,7 @@ class TodoController extends ChangeNotifier {
       throw StateError('Task operations cannot be nested.');
     }
     final before = _captureSnapshot();
+    final tagsBefore = List<TodoTag>.of(_tags);
     final eventCount = _activityHistory.length;
     _batchSnapshot = before;
     try {
@@ -1645,6 +1686,10 @@ class TodoController extends ChangeNotifier {
       _batchSnapshot = null;
       _activityHistory.removeRange(eventCount, _activityHistory.length);
       await _applySnapshot(before);
+      _tags
+        ..clear()
+        ..addAll(tagsBefore);
+      notifyListeners();
       rethrow;
     }
   }

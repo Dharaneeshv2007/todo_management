@@ -2,11 +2,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:todo_mvp/controllers/todo_controller.dart';
 import 'package:todo_mvp/models/task_activity_event.dart';
 import 'package:todo_mvp/models/recurrence_rule.dart';
+import 'package:todo_mvp/models/subtask.dart';
+import 'package:todo_mvp/models/todo.dart';
 import 'package:todo_mvp/models/todo_category.dart';
 import 'package:todo_mvp/models/todo_input.dart';
 import 'package:todo_mvp/models/todo_priority.dart';
 import 'package:todo_mvp/models/todo_status.dart';
 import 'package:todo_mvp/repositories/in_memory_todo_repository.dart';
+import 'package:todo_mvp/repositories/todo_repository.dart';
+
+class _FailOnceRepository extends InMemoryTodoRepository {
+  String? failUpdateId;
+
+  @override
+  Future<void> updateTodo(Todo todo) async {
+    if (todo.id == failUpdateId) {
+      failUpdateId = null;
+      throw const TodoRepositoryException('Simulated update failure.');
+    }
+    await super.updateTodo(todo);
+  }
+}
 
 void main() {
   late TodoController controller;
@@ -85,6 +101,83 @@ void main() {
       ),
       isTrue,
     );
+  });
+
+  test('completed task creation records its real completion time', () async {
+    final task = await controller.addTodo(
+      TodoInput(
+        title: 'Already completed',
+        description: '',
+        status: TodoStatus.completed,
+      ),
+    );
+
+    expect(task.actualCompletedAt, DateTime(2026, 12, 23, 10));
+    expect(
+      controller.activityHistory.map((event) => event.type),
+      contains(TaskActivityType.completed),
+    );
+  });
+
+  test(
+    'editing legacy completed tasks does not invent completion dates',
+    () async {
+      final legacy = Todo(
+        id: 'legacy-completed',
+        title: 'Legacy completed',
+        description: '',
+        status: TodoStatus.completed,
+        priority: TodoPriority.medium,
+        category: TodoCategory.general,
+        actualCompletedAt: null,
+        lastModified: DateTime(2020, 1, 1),
+      );
+      final legacyController = TodoController(
+        repository: InMemoryTodoRepository(initialTodos: [legacy]),
+        clock: () => DateTime(2026, 12, 23, 10),
+      );
+      await legacyController.load();
+
+      await legacyController.updateTodo(
+        legacy.id,
+        TodoInput(
+          title: 'Legacy task edited',
+          description: '',
+          status: TodoStatus.completed,
+        ),
+      );
+
+      expect(legacyController.todos.single.actualCompletedAt, isNull);
+      legacyController.dispose();
+    },
+  );
+
+  test('subtask progress ignores cancelled items', () {
+    final task = Todo(
+      id: 'checklist-progress',
+      title: 'Checklist progress',
+      description: '',
+      priority: TodoPriority.medium,
+      category: TodoCategory.general,
+      subtasks: [
+        Subtask(
+          id: 'done',
+          title: 'Done',
+          description: '',
+          status: TodoStatus.completed,
+        ),
+        Subtask(
+          id: 'cancelled',
+          title: 'Cancelled',
+          description: '',
+          status: TodoStatus.cancelled,
+        ),
+      ],
+    );
+
+    expect(task.activeSubtaskCount, 1);
+    expect(task.completedSubtaskCount, 1);
+    expect(task.progress, 1);
   });
 
   test('trash supports restore, undo/redo, and permanent deletion', () async {
@@ -242,6 +335,129 @@ void main() {
     expect(controller.todos, hasLength(2));
     expect(controller.archivedTodos, hasLength(2));
   });
+
+  test('failed bulk operations restore state and notify listeners', () async {
+    final repository = _FailOnceRepository();
+    final failingController = TodoController(repository: repository);
+    await failingController.load();
+    final first = await failingController.createQuickTask('First');
+    final second = await failingController.createQuickTask('Second');
+    final observedPriorities = <List<TodoPriority>>[];
+    failingController.addListener(
+      () => observedPriorities.add(
+        failingController.todos.map((todo) => todo.priority).toList(),
+      ),
+    );
+    repository.failUpdateId = second.id;
+
+    await expectLater(
+      failingController.bulkChangePriority([
+        first.id,
+        second.id,
+      ], TodoPriority.critical),
+      throwsA(isA<TodoRepositoryException>()),
+    );
+
+    expect(
+      failingController.todos.map((todo) => todo.priority),
+      everyElement(TodoPriority.medium),
+    );
+    expect(
+      observedPriorities.last,
+      everyElement(TodoPriority.medium),
+      reason: 'The rollback state must be published to listening widgets.',
+    );
+    failingController.dispose();
+  });
+
+  test(
+    'failed bulk tag changes roll back newly-created tag metadata',
+    () async {
+      final repository = _FailOnceRepository();
+      final failingController = TodoController(repository: repository);
+      await failingController.load();
+      final task = await failingController.createQuickTask('Tag target');
+      repository.failUpdateId = task.id;
+
+      await expectLater(
+        failingController.bulkAddTags([task.id], ['temporary']),
+        throwsA(isA<TodoRepositoryException>()),
+      );
+
+      expect(failingController.tags, isEmpty);
+      expect(failingController.todos.single.tags, isEmpty);
+      failingController.dispose();
+    },
+  );
+
+  test(
+    'failed project deletion preserves persisted task assignments',
+    () async {
+      final repository = _FailOnceRepository();
+      final failingController = TodoController(repository: repository);
+      await failingController.load();
+      final project = await failingController.createProject(name: 'Project');
+      final first = await failingController.addTodo(
+        TodoInput(
+          title: 'First project task',
+          description: '',
+          projectId: project.id,
+        ),
+      );
+      final second = await failingController.addTodo(
+        TodoInput(
+          title: 'Second project task',
+          description: '',
+          projectId: project.id,
+        ),
+      );
+      repository.failUpdateId = second.id;
+
+      await expectLater(
+        failingController.deleteProject(project.id),
+        throwsA(isA<TodoRepositoryException>()),
+      );
+
+      expect(failingController.projects.single.id, project.id);
+      expect(
+        failingController.todos.map((task) => task.projectId),
+        everyElement(project.id),
+      );
+      final persisted = await repository.getTodos();
+      expect(persisted.map((task) => task.projectId), everyElement(project.id));
+      expect(
+        persisted.map((task) => task.id),
+        containsAll([first.id, second.id]),
+      );
+      failingController.dispose();
+    },
+  );
+
+  test('rejected bulk tag assignment does not create orphan tags', () async {
+    await expectLater(
+      controller.bulkAddTags(['missing-task'], ['orphan-tag']),
+      throwsA(isA<TodoNotFoundException>()),
+    );
+    expect(controller.tags, isEmpty);
+  });
+
+  test(
+    'invalid task metadata does not leave a newly-created orphan tag',
+    () async {
+      await expectLater(
+        controller.addTodo(
+          TodoInput(
+            title: 'Invalid category',
+            description: '',
+            categoryId: 'missing-category',
+            tags: ['orphan-tag'],
+          ),
+        ),
+        throwsA(isA<TodoNotFoundException>()),
+      );
+      expect(controller.tags, isEmpty);
+    },
+  );
 
   test('duplication can omit subtasks, reminders, and recurrence', () async {
     final original = await controller.addTodo(

@@ -128,6 +128,39 @@ void main() {
       },
     );
 
+    test(
+      'creating a completed recurring task groups its next occurrence with undo',
+      () async {
+        final now = DateTime(2026, 1, 31, 12);
+        final controller = TodoController(
+          repository: InMemoryTodoRepository(),
+          clock: () => now,
+        );
+        await controller.load();
+        final completed = await controller.addTodo(
+          TodoInput(
+            title: 'Completed recurring task',
+            description: '',
+            status: TodoStatus.completed,
+            dueDate: DateTime(2026, 1, 31),
+            recurrenceRule: RecurrenceRule(
+              frequency: RecurrenceFrequency.monthly,
+              repetitionCount: 1,
+            ),
+          ),
+        );
+
+        expect(completed.actualCompletedAt, now);
+        expect(controller.todos, hasLength(2));
+        expect(controller.todos.last.dueDate, DateTime(2026, 2, 28));
+        await controller.undo();
+        expect(controller.todos, isEmpty);
+        await controller.redo();
+        expect(controller.todos, hasLength(2));
+        controller.dispose();
+      },
+    );
+
     test('clamps short months without losing the original monthly anchor', () {
       final rule = RecurrenceRule(
         frequency: RecurrenceFrequency.monthly,
@@ -418,5 +451,72 @@ void main() {
           .map((task) => task.id),
       ['tomorrow', 'next-month'],
     );
+  });
+
+  test('archived and inactive tasks do not expose live schedules', () async {
+    final today = DateTime(2026, 12, 16, 12);
+    final controller = TodoController(
+      repository: InMemoryTodoRepository(),
+      clock: () => today,
+    );
+    await controller.load();
+    final active = await controller.addTodo(
+      TodoInput(
+        title: 'Active schedule',
+        description: '',
+        dueDate: DateTime(2026, 12, 16),
+        reminders: [
+          TaskReminder(
+            id: 'active-reminder',
+            kind: ReminderKind.beforeDue,
+            anchor: ReminderAnchor.dueDate,
+            offset: const Duration(minutes: 15),
+          ),
+        ],
+      ),
+    );
+    final archived = await controller.addTodo(
+      TodoInput(
+        title: 'Archived schedule',
+        description: '',
+        dueDate: DateTime(2026, 12, 16),
+        reminders: [
+          TaskReminder(
+            id: 'archived-reminder',
+            kind: ReminderKind.beforeDue,
+            anchor: ReminderAnchor.dueDate,
+            offset: const Duration(minutes: 15),
+          ),
+        ],
+      ),
+    );
+    final completed = await controller.addTodo(
+      TodoInput(
+        title: 'Completed schedule',
+        description: '',
+        dueDate: DateTime(2026, 12, 16),
+        reminders: [
+          TaskReminder(
+            id: 'completed-reminder',
+            kind: ReminderKind.beforeDue,
+            anchor: ReminderAnchor.dueDate,
+            offset: const Duration(minutes: 15),
+          ),
+        ],
+      ),
+    );
+    await controller.setArchived(archived.id, true);
+    await controller.setCompleted(completed.id, true);
+
+    expect(
+      controller.tasksScheduledToday.map((task) => task.id),
+      containsAll([active.id, completed.id]),
+    );
+    expect(controller.tasksScheduledToday, hasLength(2));
+    expect(controller.upcomingDeadlines.map((task) => task.id), [active.id]);
+    expect(controller.scheduledReminders.map((item) => item.taskId), [
+      active.id,
+    ]);
+    controller.dispose();
   });
 }
