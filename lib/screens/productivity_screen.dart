@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../controllers/productivity_controller.dart';
 import '../controllers/todo_controller.dart';
 import '../models/productivity_models.dart';
+import '../models/productivity_analytics.dart';
+import '../services/productivity_analytics_service.dart';
+import '../widgets/productivity_dashboard.dart';
 
 class ProductivityScreen extends StatefulWidget {
   const ProductivityScreen({
@@ -22,6 +25,9 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
   late final TextEditingController _dailyGoalController;
   late final TextEditingController _weeklyGoalController;
   String? _selectedTaskId;
+  ProductivityRangePreset _selectedRangePreset =
+      ProductivityRangePreset.thisWeek;
+  ProductivityDateRange? _customRange;
 
   ProductivityController get _productivity => widget.productivityController;
   TodoController get _todos => widget.todoController;
@@ -124,6 +130,31 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
     _productivity.service.setWeeklyGoal(goal);
   }
 
+  Future<void> _chooseCustomRange() async {
+    final now = DateTime.now();
+    final initialRange =
+        _customRange ??
+        ProductivityDateRange.forPreset(ProductivityRangePreset.thisWeek, now);
+    final selected = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      initialDateRange: DateTimeRange(
+        start: initialRange.start,
+        end: initialRange.end,
+      ),
+      helpText: 'Select analytics date range',
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _selectedRangePreset = ProductivityRangePreset.custom;
+      _customRange = ProductivityDateRange(
+        start: selected.start,
+        end: selected.end,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -133,6 +164,24 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
         final tasks = _todos.todos;
         final plan = service.dailyPlan();
         final metrics = service.metrics(tasks);
+        final now = DateTime.now();
+        final range = _selectedRangePreset == ProductivityRangePreset.custom
+            ? _customRange ??
+                  ProductivityDateRange.forPreset(
+                    ProductivityRangePreset.custom,
+                    now,
+                  )
+            : ProductivityDateRange.forPreset(_selectedRangePreset, now);
+        final analytics = const ProductivityAnalyticsService().analyze(
+          todos: tasks,
+          trashedTodos: _todos.deletedTodos,
+          projects: _todos.projects,
+          categories: _todos.categories,
+          focusSessions: service.focusSessions,
+          taskTimeRecords: service.taskTimeRecords,
+          range: range,
+          now: now,
+        );
         final selectedTask = tasks
             .where((task) => task.id == _selectedTaskId)
             .firstOrNull;
@@ -145,6 +194,14 @@ class _ProductivityScreenState extends State<ProductivityScreen> {
           body: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              ProductivityDashboard(
+                analytics: analytics,
+                selectedPreset: _selectedRangePreset,
+                onPresetSelected: (preset) => setState(() {
+                  _selectedRangePreset = preset;
+                }),
+                onChooseCustomRange: _chooseCustomRange,
+              ),
               _sectionTitle(context, 'Pomodoro focus'),
               Card(
                 child: Padding(

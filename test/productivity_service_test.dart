@@ -219,6 +219,31 @@ void main() {
       service.dispose();
     });
 
+    test('does not infer a completion date from task modification time', () {
+      final today = DateTime(2026, 12, 23);
+      final completedWithoutDate = Todo(
+        id: 'missing-completion-date',
+        title: 'Completed task without a recorded date',
+        description: '',
+        status: TodoStatus.completed,
+        priority: TodoPriority.medium,
+        category: TodoCategory.general,
+        lastModified: today,
+      );
+      final service = ProductivityService(
+        clock: () => today,
+        startTicker: false,
+      );
+
+      final metrics = service.metrics([completedWithoutDate]);
+
+      expect(metrics.dailyCompletedTasks, 0);
+      expect(metrics.weeklyCompletedTasks, 0);
+      expect(metrics.monthlyCompletedTasks, 0);
+      expect(metrics.productiveDayStreak, 0);
+      service.dispose();
+    });
+
     test('metrics report focus totals and average recorded task time', () {
       var now = DateTime(2026, 12, 22, 10);
       final service = ProductivityService(clock: () => now, startTicker: false);

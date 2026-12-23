@@ -60,7 +60,8 @@ class ProductivityService {
     Duration.zero,
     (total, session) => total + session.duration,
   );
-  Duration get suggestedBreakDuration => _completedFocusCount > 0 &&
+  Duration get suggestedBreakDuration =>
+      _completedFocusCount > 0 &&
           _completedFocusCount % focusesBeforeLongBreak == 0
       ? longBreakDuration
       : shortBreakDuration;
@@ -72,7 +73,11 @@ class ProductivityService {
     _ensureNotRunning();
     final selectedDuration = duration ?? focusDuration;
     if (selectedDuration <= Duration.zero) {
-      throw ArgumentError.value(duration, 'duration', 'Duration must be positive.');
+      throw ArgumentError.value(
+        duration,
+        'duration',
+        'Duration must be positive.',
+      );
     }
     focusPhase = FocusPhase.focus;
     _breakReady = false;
@@ -136,7 +141,11 @@ class ProductivityService {
   void postponeBreak([Duration delay = const Duration(minutes: 5)]) {
     if (!breakSuggested) return;
     if (delay <= Duration.zero) {
-      throw ArgumentError.value(delay, 'delay', 'Postpone delay must be positive.');
+      throw ArgumentError.value(
+        delay,
+        'delay',
+        'Postpone delay must be positive.',
+      );
     }
     focusPhase = FocusPhase.breakPostponement;
     focusRemaining = delay;
@@ -309,10 +318,7 @@ class ProductivityService {
 
   int get weeklyGoal => _weeklyTaskGoal;
 
-  List<Todo> unfinishedPlannedTasks(
-    Iterable<Todo> todos, {
-    DateTime? date,
-  }) {
+  List<Todo> unfinishedPlannedTasks(Iterable<Todo> todos, {DateTime? date}) {
     final plan = dailyPlan(date);
     return todos
         .where(
@@ -324,10 +330,7 @@ class ProductivityService {
         .toList();
   }
 
-  double dailyPlanCompletion(
-    Iterable<Todo> todos, {
-    DateTime? date,
-  }) {
+  double dailyPlanCompletion(Iterable<Todo> todos, {DateTime? date}) {
     final plan = dailyPlan(date);
     if (plan.taskIds.isEmpty) return 0;
     final tasks = todos.where((task) => plan.taskIds.contains(task.id));
@@ -337,32 +340,43 @@ class ProductivityService {
         total;
   }
 
-  ProductivityMetrics metrics(
-    Iterable<Todo> todos, {
-    DateTime? date,
-  }) {
+  ProductivityMetrics metrics(Iterable<Todo> todos, {DateTime? date}) {
     final tasks = todos.toList();
     final today = _dateOnly(date ?? _clock());
-    final startOfWeek = today.subtract(
-      Duration(days: today.weekday - DateTime.monday),
+    final startOfWeek = DateTime(
+      today.year,
+      today.month,
+      today.day - today.weekday + DateTime.monday,
     );
     final startOfMonth = DateTime(today.year, today.month);
-    final completed = tasks.where((task) => task.status == TodoStatus.completed);
+    final completed = tasks.where(
+      (task) => task.status == TodoStatus.completed,
+    );
     final completedAt = <Todo, DateTime>{
       for (final task in completed)
-        task: _dateOnly(task.actualCompletedAt ?? task.lastModified),
+        if (task.actualCompletedAt != null)
+          task: _dateOnly(task.actualCompletedAt!),
     };
     final daily = completedAt.values.where((value) => value == today).length;
     final weekly = completedAt.values
         .where(
-          (value) => !value.isBefore(startOfWeek) &&
-              value.isBefore(startOfWeek.add(const Duration(days: 7))),
+          (value) =>
+              !value.isBefore(startOfWeek) &&
+              value.isBefore(
+                DateTime(
+                  startOfWeek.year,
+                  startOfWeek.month,
+                  startOfWeek.day + 7,
+                ),
+              ),
         )
         .length;
     final monthly = completedAt.values
-        .where((value) => !value.isBefore(startOfMonth) && value.isBefore(
-          DateTime(today.year, today.month + 1),
-        ))
+        .where(
+          (value) =>
+              !value.isBefore(startOfMonth) &&
+              value.isBefore(DateTime(today.year, today.month + 1)),
+        )
         .length;
     final completedIds = completed.map((task) => task.id).toSet();
     final times = _taskDurations.entries
@@ -392,9 +406,7 @@ class ProductivityService {
       totalFocusTime: totalFocusTime,
       averageTaskCompletionTime: times.isEmpty
           ? Duration.zero
-          : Duration(
-              microseconds: totalTracked.inMicroseconds ~/ times.length,
-            ),
+          : Duration(microseconds: totalTracked.inMicroseconds ~/ times.length),
       productiveDayStreak: dayStreak,
       dailyGoalStreak: goalStreak,
       weeklyGoalAchieved: _weeklyTaskGoal > 0 && weekly >= _weeklyTaskGoal,
@@ -408,20 +420,23 @@ class ProductivityService {
   }) {
     var current = today;
     if (requiresPositiveGoal && dailyGoal(current) == 0) {
-      current = current.subtract(const Duration(days: 1));
+      current = _previousDay(current);
     }
-    if (!achieved(current)) current = current.subtract(const Duration(days: 1));
+    if (!achieved(current)) current = _previousDay(current);
     var streak = 0;
     while (achieved(current)) {
       if (requiresPositiveGoal && dailyGoal(current) == 0) break;
       streak++;
-      current = current.subtract(const Duration(days: 1));
+      current = _previousDay(current);
     }
     return streak;
   }
 
   DateTime _dateOnly(DateTime value) =>
       DateTime(value.year, value.month, value.day);
+
+  DateTime _previousDay(DateTime value) =>
+      DateTime(value.year, value.month, value.day - 1);
 
   String _dateKey(DateTime value) =>
       '${value.year}-${value.month}-${value.day}';
