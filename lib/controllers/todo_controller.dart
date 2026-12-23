@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/todo.dart';
+import '../models/task_activity_event.dart';
 import '../models/eisenhower_quadrant.dart';
 import '../models/todo_category.dart';
 import '../models/checklist_template.dart';
@@ -25,6 +26,8 @@ import '../services/reminder_schedule_service.dart';
 import '../services/scheduling_service.dart';
 
 class TodoController extends ChangeNotifier {
+  static const int _maxOperationHistory = 100;
+
   factory TodoController({
     required TodoRepository repository,
     TodoQueryService queryService = const TodoQueryService(),
@@ -145,7 +148,9 @@ class TodoController extends ChangeNotifier {
     }
     for (final todo in affected) {
       final todoIndex = _todos.indexWhere((item) => item.id == todo.id);
+      final previousTodo = _todos[todoIndex];
       _todos[todoIndex] = todo;
+      _recordActivityChanges(previousTodo, todo);
     }
     for (
       var deletedIndex = 0;
@@ -159,6 +164,7 @@ class TodoController extends ChangeNotifier {
     }
     _projects.removeAt(index);
     if (_projectFilterId == id) _projectFilterId = null;
+    _clearOperationHistory();
     notifyListeners();
   }
 
@@ -224,6 +230,7 @@ class TodoController extends ChangeNotifier {
     }
     _categories.removeAt(index);
     if (_categoryFilterId == id) _categoryFilterId = null;
+    _clearOperationHistory();
     notifyListeners();
   }
 
@@ -260,7 +267,10 @@ class TodoController extends ChangeNotifier {
       await _repository.updateTodo(todo);
     }
     for (final todo in updatedTodos) {
-      _todos[_todos.indexWhere((item) => item.id == todo.id)] = todo;
+      final index = _todos.indexWhere((item) => item.id == todo.id);
+      final previousTodo = _todos[index];
+      _todos[index] = todo;
+      _recordActivityChanges(previousTodo, todo);
     }
     for (var index = 0; index < _deletedTodos.length; index++) {
       final todo = _deletedTodos[index];
@@ -273,6 +283,7 @@ class TodoController extends ChangeNotifier {
       }
     }
     _tags[tagIndex] = updatedTag;
+    _clearOperationHistory();
     notifyListeners();
   }
 
@@ -302,7 +313,10 @@ class TodoController extends ChangeNotifier {
       await _repository.updateTodo(todo);
     }
     for (final todo in updatedTodos) {
-      _todos[_todos.indexWhere((item) => item.id == todo.id)] = todo;
+      final index = _todos.indexWhere((item) => item.id == todo.id);
+      final previousTodo = _todos[index];
+      _todos[index] = todo;
+      _recordActivityChanges(previousTodo, todo);
     }
     for (var index = 0; index < _deletedTodos.length; index++) {
       final todo = _deletedTodos[index];
@@ -320,6 +334,7 @@ class TodoController extends ChangeNotifier {
     }
     _tags.removeAt(tagIndex);
     if (_tagFilterId == id) _tagFilterId = null;
+    _clearOperationHistory();
     notifyListeners();
   }
 
@@ -365,6 +380,11 @@ class TodoController extends ChangeNotifier {
   final DateTime Function() _clock;
   List<Todo> _todos = [];
   final List<Todo> _deletedTodos = [];
+  final Map<String, DateTime> _deletedAt = {};
+  final List<_TaskOperation> _undoStack = [];
+  final List<_TaskOperation> _redoStack = [];
+  final List<TaskActivityEvent> _activityHistory = [];
+  _TaskSnapshot? _batchSnapshot;
   final List<ChecklistTemplate> _checklistTemplates = [];
   final List<TodoProject> _projects = [];
   final List<TaskCategory> _categories = [...TaskCategory.predefined];
@@ -389,6 +409,13 @@ class TodoController extends ChangeNotifier {
 
   List<Todo> get todos => List<Todo>.unmodifiable(_todos);
   List<Todo> get deletedTodos => List<Todo>.unmodifiable(_deletedTodos);
+  List<Todo> get archivedTodos =>
+      List<Todo>.unmodifiable(_todos.where((todo) => todo.isArchived));
+  List<TaskActivityEvent> get activityHistory =>
+      List<TaskActivityEvent>.unmodifiable(_activityHistory.reversed);
+  bool get canUndo => _undoStack.isNotEmpty;
+  bool get canRedo => _redoStack.isNotEmpty;
+  DateTime? deletedAt(String id) => _deletedAt[id];
   List<TodoProject> get projects => List<TodoProject>.unmodifiable(_projects);
   List<TodoProject> get activeProjects => List<TodoProject>.unmodifiable(
     _projects.where((project) => !project.isArchived),
@@ -401,7 +428,8 @@ class TodoController extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
   List<SavedTodoFilter> get savedFilters => List.unmodifiable(_savedFilters);
-  Set<TodoFilterOption> get advancedFilters => Set.unmodifiable(_advancedFilters);
+  Set<TodoFilterOption> get advancedFilters =>
+      Set.unmodifiable(_advancedFilters);
   TodoFilterOption get filter => _filter;
   TodoSortOption get sort => _sort;
   CalendarView get calendarView => _calendarView;
@@ -635,9 +663,12 @@ class TodoController extends ChangeNotifier {
   }
 
   Future<Todo> addTodo(TodoInput input) async {
+    final before = _captureSnapshot();
     final task = _createTodo(input);
     await _repository.addTodo(task);
     _todos = [..._todos, task];
+    _recordTaskOperation('Create task', before);
+    _recordActivity(task, TaskActivityType.created);
     notifyListeners();
     return task;
   }
@@ -651,25 +682,36 @@ class TodoController extends ChangeNotifier {
     ),
   );
 
-  Future<Todo> duplicateTask(String id) async {
+  Future<Todo> duplicateTask(
+    String id, {
+    bool includeSubtasks = true,
+    bool copyReminders = true,
+    bool copyRecurrence = true,
+  }) async {
+    final before = _captureSnapshot();
     final original = _findTodo(id);
-    final created = _createTodo(
-      TodoInput.fromTodo(
-        original,
-      ).copyWith(status: TodoStatus.notStarted, isPinned: false),
+    final input = TodoInput.fromTodo(original).copyWith(
+      status: TodoStatus.notStarted,
+      isPinned: false,
+      reminders: copyReminders ? original.reminders : const [],
+      clearRecurrenceRule: !copyRecurrence,
+      clearRecurrenceSeriesId: !copyRecurrence,
     );
+    final created = _createTodo(input);
     final duplicate = created.copyWith(
-      subtasks: original.subtasks
-          .map(
-            (subtask) => Subtask(
-              id: _newSubtaskId(),
-              title: subtask.title,
-              description: subtask.description,
-              priority: subtask.priority,
-              dueDate: subtask.dueDate,
-            ),
-          )
-          .toList(),
+      subtasks: includeSubtasks
+          ? original.subtasks
+                .map(
+                  (subtask) => Subtask(
+                    id: _newSubtaskId(),
+                    title: subtask.title,
+                    description: subtask.description,
+                    priority: subtask.priority,
+                    dueDate: subtask.dueDate,
+                  ),
+                )
+                .toList()
+          : const [],
       occurrenceIndex: 0,
       recurrenceSeriesId: created.recurrenceRule == null ? null : created.id,
       clearRecurrenceSeriesId: created.recurrenceRule == null,
@@ -678,11 +720,16 @@ class TodoController extends ChangeNotifier {
     );
     await _repository.addTodo(duplicate);
     _todos = [..._todos, duplicate];
+    _recordTaskOperation('Duplicate task', before);
+    _recordActivity(duplicate, TaskActivityType.created);
     notifyListeners();
     return duplicate;
   }
 
-  Future<void> updateTodo(String id, TodoInput input) async {
+  Future<void> updateTodo(
+    String id,
+    TodoInput input,
+  ) => _runAtomicTaskOperation('Edit task', () async {
     final index = _todos.indexWhere((todo) => todo.id == id);
     if (index == -1) {
       throw TodoNotFoundException(id);
@@ -705,33 +752,32 @@ class TodoController extends ChangeNotifier {
       clearActualCompletedAt: input.status != TodoStatus.completed,
       clearRecurrenceSeriesId: input.recurrenceRule == null,
     );
-    await _repository.updateTodo(updatedTodo);
-    _todos = [..._todos]..[index] = updatedTodo;
-    notifyListeners();
+    await _update(id, updatedTodo);
     if (existingTodo.status != TodoStatus.completed &&
         updatedTodo.status == TodoStatus.completed) {
       await _createNextRecurringOccurrence(updatedTodo);
     }
-  }
+  });
 
-  Future<void> changeStatus(String id, TodoStatus status) async {
-    final todo = _findTodo(id);
-    if (todo.status == status) return;
-    _validateTransition(todo.status, status);
-    final completedAt = status == TodoStatus.completed ? _clock() : null;
-    await _update(
-      id,
-      todo.copyWith(
-        status: status,
-        actualCompletedAt: completedAt,
-        clearActualCompletedAt: completedAt == null,
-        lastModified: _clock(),
-      ),
-    );
-    if (status == TodoStatus.completed) {
-      await _createNextRecurringOccurrence(_findTodo(id));
-    }
-  }
+  Future<void> changeStatus(String id, TodoStatus status) =>
+      _runAtomicTaskOperation('Change task status', () async {
+        final todo = _findTodo(id);
+        if (todo.status == status) return;
+        _validateTransition(todo.status, status);
+        final completedAt = status == TodoStatus.completed ? _clock() : null;
+        await _update(
+          id,
+          todo.copyWith(
+            status: status,
+            actualCompletedAt: completedAt,
+            clearActualCompletedAt: completedAt == null,
+            lastModified: _clock(),
+          ),
+        );
+        if (status == TodoStatus.completed) {
+          await _createNextRecurringOccurrence(_findTodo(id));
+        }
+      });
 
   Future<void> setCompleted(String id, bool completed) => changeStatus(
     id,
@@ -1021,10 +1067,7 @@ class TodoController extends ChangeNotifier {
 
   Future<void> setArchived(String id, bool value) async {
     final todo = _findTodo(id);
-    await _update(
-      id,
-      todo.copyWith(isArchived: value, lastModified: _clock()),
-    );
+    await _update(id, todo.copyWith(isArchived: value, lastModified: _clock()));
   }
 
   Future<void> assignMatrixQuadrant(
@@ -1071,21 +1114,37 @@ class TodoController extends ChangeNotifier {
   }
 
   Future<void> deleteTodo(String id) async {
+    final before = _captureSnapshot();
     final todo = _findTodo(id);
     await _repository.deleteTodo(id);
     _todos = _todos.where((task) => task.id != id).toList();
     _deletedTodos.add(todo);
+    _deletedAt[id] = _clock();
+    _recordTaskOperation('Move task to trash', before);
+    _recordActivity(todo, TaskActivityType.movedToTrash);
     notifyListeners();
   }
 
-  Future<Todo?> undoDeletion() async {
+  Future<Todo?> undoDeletion({String? id}) async {
     if (_deletedTodos.isEmpty) {
       return null;
     }
-    return restoreDeletedTask(_deletedTodos.last.id);
+    final todo = id == null
+        ? _deletedTodos.last
+        : _deletedTodos.where((item) => item.id == id).firstOrNull;
+    if (todo == null) return null;
+    if (_undoStack.isNotEmpty &&
+        _undoStack.last.label == 'Move task to trash' &&
+        _undoStack.last.before.active.any((item) => item.id == todo.id) &&
+        _undoStack.last.after.trashed.any((item) => item.id == todo.id)) {
+      await undo();
+      return todo;
+    }
+    return restoreDeletedTask(todo.id);
   }
 
   Future<Todo> restoreDeletedTask(String id) async {
+    final before = _captureSnapshot();
     final index = _deletedTodos.indexWhere((todo) => todo.id == id);
     if (index == -1) {
       throw TodoNotFoundException(id);
@@ -1093,10 +1152,167 @@ class TodoController extends ChangeNotifier {
     final todo = _deletedTodos[index];
     await _repository.addTodo(todo);
     _deletedTodos.removeAt(index);
+    _deletedAt.remove(id);
     _todos = [..._todos, todo];
+    _recordTaskOperation('Restore task from trash', before);
+    _recordActivity(todo, TaskActivityType.restoredFromTrash);
     notifyListeners();
     return todo;
   }
+
+  Future<void> undo() async {
+    if (_undoStack.isEmpty) return;
+    final operation = _undoStack.last;
+    await _applySnapshot(operation.before);
+    _undoStack.removeLast();
+    _redoStack.add(operation);
+    notifyListeners();
+  }
+
+  Future<void> redo() async {
+    if (_redoStack.isEmpty) return;
+    final operation = _redoStack.last;
+    await _applySnapshot(operation.after);
+    _redoStack.removeLast();
+    _undoStack.add(operation);
+    notifyListeners();
+  }
+
+  Future<void> restoreArchivedTask(String id) => setArchived(id, false);
+
+  Future<void> permanentlyDeleteTask(String id) async {
+    final trashedIndex = _deletedTodos.indexWhere((todo) => todo.id == id);
+    if (trashedIndex != -1) {
+      final deleted = _deletedTodos.removeAt(trashedIndex);
+      _deletedAt.remove(id);
+      _clearOperationHistory();
+      _recordActivity(deleted, TaskActivityType.permanentlyDeleted);
+      notifyListeners();
+      return;
+    }
+
+    final todo = _findTodo(id);
+    if (!todo.isArchived) {
+      throw ArgumentError(
+        'Only archived or trashed tasks can be deleted permanently.',
+      );
+    }
+    await _repository.deleteTodo(id);
+    _todos = _todos.where((task) => task.id != id).toList();
+    _clearOperationHistory();
+    _recordActivity(todo, TaskActivityType.permanentlyDeleted);
+    notifyListeners();
+  }
+
+  Future<void> emptyTrash() async {
+    if (_deletedTodos.isEmpty) return;
+    for (final todo in List<Todo>.of(_deletedTodos)) {
+      _recordActivity(todo, TaskActivityType.permanentlyDeleted);
+    }
+    _deletedTodos.clear();
+    _deletedAt.clear();
+    _clearOperationHistory();
+    notifyListeners();
+  }
+
+  Future<void> bulkComplete(Iterable<String> ids) =>
+      _runBulkOperation('Complete selected tasks', () async {
+        for (final id in _uniqueIds(ids)) {
+          await setCompleted(id, true);
+        }
+      });
+
+  Future<void> bulkDelete(Iterable<String> ids) =>
+      _runBulkOperation('Move selected tasks to trash', () async {
+        for (final id in _uniqueIds(ids)) {
+          await deleteTodo(id);
+        }
+      });
+
+  Future<void> bulkArchive(Iterable<String> ids) =>
+      _runBulkOperation('Archive selected tasks', () async {
+        for (final id in _uniqueIds(ids)) {
+          await setArchived(id, true);
+        }
+      });
+
+  Future<void> bulkChangePriority(
+    Iterable<String> ids,
+    TodoPriority priority,
+  ) => _runBulkOperation('Change selected task priority', () async {
+    for (final id in _uniqueIds(ids)) {
+      await changePriority(id, priority);
+    }
+  });
+
+  Future<void> bulkChangeCategory(Iterable<String> ids, String categoryId) =>
+      _runBulkOperation('Change selected task category', () async {
+        final category = _categories
+            .where((item) => item.id == categoryId)
+            .firstOrNull;
+        if (category == null) throw TodoNotFoundException(categoryId);
+        for (final id in _uniqueIds(ids)) {
+          final todo = _findTodo(id);
+          await _update(
+            id,
+            todo.copyWith(
+              categoryId: category.id,
+              category: _legacyCategory(category.id, todo.category),
+              lastModified: _clock(),
+            ),
+          );
+        }
+      });
+
+  Future<void> bulkAssignProject(Iterable<String> ids, String? projectId) =>
+      _runBulkOperation('Assign selected tasks to project', () async {
+        if (projectId != null &&
+            !_projects.any((project) => project.id == projectId)) {
+          throw TodoNotFoundException(projectId);
+        }
+        for (final id in _uniqueIds(ids)) {
+          final todo = _findTodo(id);
+          await _update(
+            id,
+            todo.copyWith(
+              projectId: projectId,
+              clearProject: projectId == null,
+              lastModified: _clock(),
+            ),
+          );
+        }
+      });
+
+  Future<void> bulkAddTags(
+    Iterable<String> ids,
+    Iterable<String> tagNames,
+  ) => _runBulkOperation('Add tags to selected tasks', () async {
+    final names = tagNames
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList();
+    if (names.isEmpty) throw ArgumentError('Choose at least one tag.');
+    for (final name in names) {
+      _ensureUniqueName(
+        name,
+        _tags
+            .where((tag) => tag.name.toLowerCase() != name.toLowerCase())
+            .map((tag) => tag.name),
+        'tag',
+      );
+    }
+    final tags = names.map(_findOrCreateTag).toList();
+    for (final id in _uniqueIds(ids)) {
+      final todo = _findTodo(id);
+      final tagIds = {...todo.tagIds, ...tags.map((tag) => tag.id)}.toList();
+      final taskTags = {...todo.tags, ...tags.map((tag) => tag.name)}.toList();
+      await _update(
+        id,
+        todo.copyWith(tagIds: tagIds, tags: taskTags, lastModified: _clock()),
+      );
+    }
+  });
 
   Todo _createTodo(TodoInput input) =>
       _fromInput(_newId(), input, lastModified: _clock());
@@ -1279,8 +1495,11 @@ class TodoController extends ChangeNotifier {
         reminders: reminders,
       );
       final nextTodo = _createTodo(input);
+      final before = _captureSnapshot();
       await _repository.addTodo(nextTodo);
       _todos = [..._todos, nextTodo];
+      _recordTaskOperation('Create recurring task occurrence', before);
+      _recordActivity(nextTodo, TaskActivityType.created);
       notifyListeners();
     } finally {
       _creatingOccurrenceKeys.remove(occurrenceKey);
@@ -1350,14 +1569,250 @@ class TodoController extends ChangeNotifier {
     if (index == -1) {
       throw TodoNotFoundException(id);
     }
+    final before = _captureSnapshot();
+    final previousTodo = _todos[index];
     await _repository.updateTodo(updatedTodo);
     _todos = [..._todos]..[index] = updatedTodo;
+    _recordTaskOperation('Edit task', before);
+    _recordActivityChanges(previousTodo, updatedTodo);
     notifyListeners();
   }
+
+  _TaskSnapshot _captureSnapshot() => _TaskSnapshot(
+    active: _todos,
+    trashed: _deletedTodos,
+    deletedAt: _deletedAt,
+  );
+
+  void _recordTaskOperation(String label, _TaskSnapshot before) {
+    if (_batchSnapshot != null) return;
+    _undoStack.add(
+      _TaskOperation(label: label, before: before, after: _captureSnapshot()),
+    );
+    if (_undoStack.length > _maxOperationHistory) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+  }
+
+  void _clearOperationHistory() {
+    _undoStack.clear();
+    _redoStack.clear();
+  }
+
+  Future<void> _runAtomicTaskOperation(
+    String label,
+    Future<void> Function() action,
+  ) async {
+    if (_batchSnapshot != null) {
+      await action();
+      return;
+    }
+    final before = _captureSnapshot();
+    final eventCount = _activityHistory.length;
+    _batchSnapshot = before;
+    try {
+      await action();
+      final after = _captureSnapshot();
+      _batchSnapshot = null;
+      _trimActivityHistory();
+      if (!_snapshotMatches(before, after)) _recordTaskOperation(label, before);
+    } catch (_) {
+      _batchSnapshot = null;
+      _activityHistory.removeRange(eventCount, _activityHistory.length);
+      await _applySnapshot(before);
+      rethrow;
+    }
+  }
+
+  Future<void> _runBulkOperation(
+    String label,
+    Future<void> Function() action,
+  ) async {
+    if (_batchSnapshot != null) {
+      throw StateError('Task operations cannot be nested.');
+    }
+    final before = _captureSnapshot();
+    final eventCount = _activityHistory.length;
+    _batchSnapshot = before;
+    try {
+      await action();
+      final after = _captureSnapshot();
+      _batchSnapshot = null;
+      _trimActivityHistory();
+      if (!_snapshotMatches(before, after)) _recordTaskOperation(label, before);
+    } catch (_) {
+      _batchSnapshot = null;
+      _activityHistory.removeRange(eventCount, _activityHistory.length);
+      await _applySnapshot(before);
+      rethrow;
+    }
+  }
+
+  bool _snapshotMatches(_TaskSnapshot first, _TaskSnapshot second) =>
+      first.active.length == second.active.length &&
+      first.trashed.length == second.trashed.length &&
+      first.active.asMap().entries.every(
+        (entry) => identical(entry.value, second.active[entry.key]),
+      ) &&
+      first.trashed.asMap().entries.every(
+        (entry) => identical(entry.value, second.trashed[entry.key]),
+      ) &&
+      first.deletedAt.length == second.deletedAt.length &&
+      first.deletedAt.entries.every(
+        (entry) => second.deletedAt[entry.key] == entry.value,
+      );
+
+  Future<void> _applySnapshot(_TaskSnapshot snapshot) async {
+    final currentById = {for (final todo in _todos) todo.id: todo};
+    final targetById = {for (final todo in snapshot.active) todo.id: todo};
+    for (final id in currentById.keys.where(
+      (id) => !targetById.containsKey(id),
+    )) {
+      await _repository.deleteTodo(id);
+    }
+    for (final todo in snapshot.active) {
+      if (currentById.containsKey(todo.id)) {
+        if (!identical(currentById[todo.id], todo)) {
+          await _repository.updateTodo(todo);
+        }
+      } else {
+        await _repository.addTodo(todo);
+      }
+    }
+    _todos = List<Todo>.of(snapshot.active);
+    _deletedTodos
+      ..clear()
+      ..addAll(snapshot.trashed);
+    _deletedAt
+      ..clear()
+      ..addAll(snapshot.deletedAt);
+  }
+
+  List<String> _uniqueIds(Iterable<String> ids) {
+    final result = ids.toSet().toList();
+    if (result.isEmpty) throw ArgumentError('Select at least one task.');
+    for (final id in result) {
+      _findTodo(id);
+    }
+    return result;
+  }
+
+  void _recordActivity(Todo todo, TaskActivityType type, [String? details]) {
+    _activityHistory.add(
+      TaskActivityEvent(
+        taskId: todo.id,
+        taskTitle: todo.title,
+        type: type,
+        occurredAt: _clock(),
+        details: details,
+      ),
+    );
+    if (_batchSnapshot == null) _trimActivityHistory();
+  }
+
+  void _trimActivityHistory() {
+    if (_activityHistory.length > 500) {
+      _activityHistory.removeRange(0, _activityHistory.length - 500);
+    }
+  }
+
+  void _recordActivityChanges(Todo oldTodo, Todo newTodo) {
+    if (oldTodo.priority != newTodo.priority) {
+      _recordActivity(
+        newTodo,
+        TaskActivityType.priorityChanged,
+        '${oldTodo.priority.label} → ${newTodo.priority.label}',
+      );
+    }
+    if (oldTodo.dueDate != newTodo.dueDate) {
+      _recordActivity(
+        newTodo,
+        TaskActivityType.dueDateChanged,
+        newTodo.dueDate?.toIso8601String().split('T').first ?? 'No due date',
+      );
+    }
+    if (oldTodo.status != newTodo.status) {
+      if (newTodo.status == TodoStatus.completed) {
+        _recordActivity(newTodo, TaskActivityType.completed);
+      } else if (oldTodo.status == TodoStatus.completed) {
+        _recordActivity(newTodo, TaskActivityType.reopened);
+      }
+    }
+    if (oldTodo.isArchived != newTodo.isArchived) {
+      _recordActivity(
+        newTodo,
+        newTodo.isArchived
+            ? TaskActivityType.archived
+            : TaskActivityType.unarchived,
+      );
+    }
+    final wasEdited =
+        oldTodo.title != newTodo.title ||
+        oldTodo.description != newTodo.description ||
+        oldTodo.status != newTodo.status ||
+        oldTodo.priority != newTodo.priority ||
+        oldTodo.categoryId != newTodo.categoryId ||
+        oldTodo.startDate != newTodo.startDate ||
+        oldTodo.dueDate != newTodo.dueDate ||
+        oldTodo.startTime != newTodo.startTime ||
+        oldTodo.dueTime != newTodo.dueTime ||
+        oldTodo.endTime != newTodo.endTime ||
+        oldTodo.estimatedDuration != newTodo.estimatedDuration ||
+        oldTodo.isAllDay != newTodo.isAllDay ||
+        oldTodo.projectId != newTodo.projectId ||
+        oldTodo.notes != newTodo.notes ||
+        oldTodo.actualCompletedAt != newTodo.actualCompletedAt ||
+        !identical(oldTodo.recurrenceRule, newTodo.recurrenceRule) ||
+        oldTodo.recurrenceSeriesId != newTodo.recurrenceSeriesId ||
+        oldTodo.occurrenceIndex != newTodo.occurrenceIndex ||
+        oldTodo.isImportant != newTodo.isImportant ||
+        oldTodo.isFavourite != newTodo.isFavourite ||
+        oldTodo.isPinned != newTodo.isPinned ||
+        oldTodo.isArchived != newTodo.isArchived ||
+        oldTodo.matrixQuadrant != newTodo.matrixQuadrant ||
+        oldTodo.tags.join('\u0000') != newTodo.tags.join('\u0000') ||
+        oldTodo.tagIds.join('\u0000') != newTodo.tagIds.join('\u0000') ||
+        !_sameReferences(oldTodo.reminders, newTodo.reminders) ||
+        !_sameReferences(oldTodo.subtasks, newTodo.subtasks);
+    if (wasEdited) _recordActivity(newTodo, TaskActivityType.edited);
+  }
+
+  bool _sameReferences<T>(List<T> first, List<T> second) =>
+      first.length == second.length &&
+      first.asMap().entries.every(
+        (entry) => identical(entry.value, second[entry.key]),
+      );
 
   void _validateTransition(TodoStatus from, TodoStatus to) {
     if (!from.canTransitionTo(to)) {
       throw InvalidTodoTransitionException(from.label, to.label);
     }
   }
+}
+
+class _TaskSnapshot {
+  _TaskSnapshot({
+    required Iterable<Todo> active,
+    required Iterable<Todo> trashed,
+    required Map<String, DateTime> deletedAt,
+  }) : active = List<Todo>.unmodifiable(active),
+       trashed = List<Todo>.unmodifiable(trashed),
+       deletedAt = Map<String, DateTime>.unmodifiable(deletedAt);
+
+  final List<Todo> active;
+  final List<Todo> trashed;
+  final Map<String, DateTime> deletedAt;
+}
+
+class _TaskOperation {
+  const _TaskOperation({
+    required this.label,
+    required this.before,
+    required this.after,
+  });
+
+  final String label;
+  final _TaskSnapshot before;
+  final _TaskSnapshot after;
 }

@@ -8,6 +8,7 @@ import '../models/todo.dart';
 import '../models/calendar_view.dart';
 import '../models/todo_filter_option.dart';
 import '../models/todo_input.dart';
+import '../models/todo_priority.dart';
 import '../models/task_category.dart';
 import '../repositories/todo_repository.dart';
 import '../widgets/empty_state.dart';
@@ -22,6 +23,7 @@ import 'edit_todo_screen.dart';
 import 'eisenhower_matrix_screen.dart';
 import 'task_management_screen.dart';
 import 'productivity_screen.dart';
+import 'task_history_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -39,6 +41,8 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final Set<String> _selectedTaskIds = {};
+  bool _selectionMode = false;
 
   TodoController get _controller => widget.controller;
 
@@ -175,7 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () => _runMutation(() async {
-            await _controller.undoDeletion();
+            await _controller.undoDeletion(id: todo.id);
           }),
         ),
       ),
@@ -185,9 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _handleTaskAction(Todo todo, TodoCardAction action) async {
     switch (action) {
       case TodoCardAction.duplicate:
-        await _runMutation(() async {
-          await _controller.duplicateTask(todo.id);
-        });
+        await _duplicateTask(todo);
       case TodoCardAction.reschedule:
         final now = DateTime.now();
         final dueDate = await showDatePicker(
@@ -221,6 +223,232 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       case TodoCardAction.delete:
         await _confirmDelete(todo);
+    }
+  }
+
+  Future<void> _duplicateTask(Todo todo) async {
+    var includeSubtasks = true;
+    var copyReminders = true;
+    var copyRecurrence = true;
+    final options = await showDialog<(bool, bool, bool)>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Duplicate task'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Include subtasks'),
+                value: includeSubtasks,
+                onChanged: (value) =>
+                    setDialogState(() => includeSubtasks = value ?? false),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Copy reminders'),
+                value: copyReminders,
+                onChanged: (value) =>
+                    setDialogState(() => copyReminders = value ?? false),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Copy recurrence settings'),
+                value: copyRecurrence,
+                onChanged: (value) =>
+                    setDialogState(() => copyRecurrence = value ?? false),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, (
+                includeSubtasks,
+                copyReminders,
+                copyRecurrence,
+              )),
+              child: const Text('Duplicate'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (options == null || !mounted) return;
+    await _runMutation(() async {
+      await _controller.duplicateTask(
+        todo.id,
+        includeSubtasks: options.$1,
+        copyReminders: options.$2,
+        copyRecurrence: options.$3,
+      );
+    });
+  }
+
+  Future<void> _runBulkAction(_BulkAction action) async {
+    final ids = List<String>.of(_selectedTaskIds);
+    if (ids.isEmpty) return;
+    var cancelled = false;
+    switch (action) {
+      case _BulkAction.complete:
+        await _runMutation(() => _controller.bulkComplete(ids));
+      case _BulkAction.delete:
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Move selected tasks to trash?'),
+            content: Text('${ids.length} task(s) will be moved to trash.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Move to trash'),
+              ),
+            ],
+          ),
+        );
+        if (confirmed == true && mounted) {
+          await _runMutation(() => _controller.bulkDelete(ids));
+        } else {
+          cancelled = true;
+        }
+      case _BulkAction.archive:
+        await _runMutation(() => _controller.bulkArchive(ids));
+      case _BulkAction.priority:
+        final priority = await showDialog<TodoPriority>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('Set priority'),
+            children: TodoPriority.values
+                .map(
+                  (value) => SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, value),
+                    child: Text(value.label),
+                  ),
+                )
+                .toList(),
+          ),
+        );
+        if (priority != null && mounted) {
+          await _runMutation(
+            () => _controller.bulkChangePriority(ids, priority),
+          );
+        } else {
+          cancelled = true;
+        }
+      case _BulkAction.category:
+        final categoryId = await showDialog<String>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('Set category'),
+            children: _controller.categories
+                .map(
+                  (category) => SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, category.id),
+                    child: Text(category.name),
+                  ),
+                )
+                .toList(),
+          ),
+        );
+        if (categoryId != null && mounted) {
+          await _runMutation(
+            () => _controller.bulkChangeCategory(ids, categoryId),
+          );
+        } else {
+          cancelled = true;
+        }
+      case _BulkAction.project:
+        final projectId = await showDialog<String>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: const Text('Assign project'),
+            children: [
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, ''),
+                child: const Text('No project'),
+              ),
+              ..._controller.activeProjects.map(
+                (project) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, project.id),
+                  child: Text(project.name),
+                ),
+              ),
+            ],
+          ),
+        );
+        if (projectId != null && mounted) {
+          await _runMutation(
+            () => _controller.bulkAssignProject(
+              ids,
+              projectId.isEmpty ? null : projectId,
+            ),
+          );
+        } else {
+          cancelled = true;
+        }
+      case _BulkAction.tags:
+        final selectedTags = <String>{};
+        final tagNames = await showDialog<List<String>>(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, setDialogState) => AlertDialog(
+              title: const Text('Add tags'),
+              content: _controller.tags.isEmpty
+                  ? const Text('Create tags in task management first.')
+                  : SizedBox(
+                      width: 360,
+                      child: Wrap(
+                        spacing: 6,
+                        children: _controller.tags
+                            .map(
+                              (tag) => FilterChip(
+                                label: Text(tag.name),
+                                selected: selectedTags.contains(tag.name),
+                                onSelected: (selected) {
+                                  setDialogState(() {
+                                    if (selected) {
+                                      selectedTags.add(tag.name);
+                                    } else {
+                                      selectedTags.remove(tag.name);
+                                    }
+                                  });
+                                },
+                              ),
+                            )
+                            .toList(),
+                      ),
+                    ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: selectedTags.isEmpty
+                      ? null
+                      : () => Navigator.pop(context, selectedTags.toList()),
+                  child: const Text('Add tags'),
+                ),
+              ],
+            ),
+          ),
+        );
+        if (tagNames != null && mounted) {
+          await _runMutation(() => _controller.bulkAddTags(ids, tagNames));
+        } else {
+          cancelled = true;
+        }
+    }
+    if (mounted && !cancelled) {
+      setState(() => _selectedTaskIds.clear());
     }
   }
 
@@ -409,6 +637,32 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   );
 
+  void _handleAppAction(_AppAction action) {
+    switch (action) {
+      case _AppAction.history:
+        Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (context) => TaskHistoryScreen(controller: _controller),
+          ),
+        );
+      case _AppAction.quickTask:
+        _quickAddTodo();
+      case _AppAction.matrix:
+        _openMatrix();
+      case _AppAction.productivity:
+        Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (context) => ProductivityScreen(
+              todoController: _controller,
+              productivityController: widget.productivityController,
+            ),
+          ),
+        );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -420,8 +674,97 @@ class _HomeScreenState extends State<HomeScreen> {
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('My Todos'),
+            title: Text(
+              _selectionMode && _selectedTaskIds.isNotEmpty
+                  ? 'My Todos (${_selectedTaskIds.length} selected)'
+                  : 'My Todos',
+            ),
             actions: [
+              IconButton(
+                tooltip: _controller.canUndo
+                    ? 'Undo last task operation'
+                    : 'Nothing to undo',
+                onPressed: _controller.canUndo
+                    ? () => _runMutation(_controller.undo)
+                    : null,
+                icon: const Icon(Icons.undo),
+              ),
+              IconButton(
+                tooltip: _controller.canRedo
+                    ? 'Redo task operation'
+                    : 'Nothing to redo',
+                onPressed: _controller.canRedo
+                    ? () => _runMutation(_controller.redo)
+                    : null,
+                icon: const Icon(Icons.redo),
+              ),
+              if (_selectedTaskIds.isNotEmpty)
+                PopupMenuButton<_BulkAction>(
+                  tooltip: 'Bulk task actions',
+                  onSelected: _runBulkAction,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: _BulkAction.complete,
+                      child: Text('Complete selected'),
+                    ),
+                    PopupMenuItem(
+                      value: _BulkAction.delete,
+                      child: Text('Move selected to trash'),
+                    ),
+                    PopupMenuItem(
+                      value: _BulkAction.archive,
+                      child: Text('Archive selected'),
+                    ),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: _BulkAction.priority,
+                      child: Text('Change priority'),
+                    ),
+                    PopupMenuItem(
+                      value: _BulkAction.category,
+                      child: Text('Change category'),
+                    ),
+                    PopupMenuItem(
+                      value: _BulkAction.project,
+                      child: Text('Assign project'),
+                    ),
+                    PopupMenuItem(
+                      value: _BulkAction.tags,
+                      child: Text('Add tags'),
+                    ),
+                  ],
+                  icon: const Icon(Icons.playlist_add_check),
+                ),
+              IconButton(
+                tooltip: _selectionMode ? 'Cancel selection' : 'Select tasks',
+                onPressed: () => setState(() {
+                  _selectionMode = !_selectionMode;
+                  if (!_selectionMode) _selectedTaskIds.clear();
+                }),
+                icon: Icon(_selectionMode ? Icons.close : Icons.checklist),
+              ),
+              PopupMenuButton<_AppAction>(
+                tooltip: 'More task tools',
+                onSelected: _handleAppAction,
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: _AppAction.history,
+                    child: Text('Archive, trash, and activity'),
+                  ),
+                  PopupMenuItem(
+                    value: _AppAction.quickTask,
+                    child: Text('Quick task'),
+                  ),
+                  PopupMenuItem(
+                    value: _AppAction.matrix,
+                    child: Text('Eisenhower Matrix'),
+                  ),
+                  PopupMenuItem(
+                    value: _AppAction.productivity,
+                    child: Text('Productivity and focus'),
+                  ),
+                ],
+              ),
               IconButton(
                 tooltip: 'Manage projects, categories and tags',
                 onPressed: () => Navigator.push<void>(
@@ -432,29 +775,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 icon: const Icon(Icons.dashboard_customize_outlined),
-              ),
-              IconButton(
-                tooltip: 'Quick task',
-                onPressed: _quickAddTodo,
-                icon: const Icon(Icons.flash_on),
-              ),
-              IconButton(
-                tooltip: 'Eisenhower Matrix',
-                onPressed: _openMatrix,
-                icon: const Icon(Icons.grid_view),
-              ),
-              IconButton(
-                tooltip: 'Productivity and focus',
-                onPressed: () => Navigator.push<void>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => ProductivityScreen(
-                      todoController: _controller,
-                      productivityController: widget.productivityController,
-                    ),
-                  ),
-                ),
-                icon: const Icon(Icons.timer_outlined),
               ),
             ],
           ),
@@ -577,9 +897,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ? _controller.todos
                                   .where((todo) => !todo.isArchived)
                                   .length
-                            : _controller
-                                  .todosForFilter(view.$1)
-                                  .length,
+                            : _controller.todosForFilter(view.$1).length,
                         selected: _controller.filter == view.$1,
                         onTap: () {
                           if (view.$1 == TodoFilterOption.all) {
@@ -695,7 +1013,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                     (project) => project.id == todo.projectId,
                                   )
                                   .firstOrNull,
-                              onTap: () => _editTodo(todo),
+                              onTap: () {
+                                if (_selectionMode) {
+                                  setState(() {
+                                    if (!_selectedTaskIds.add(todo.id)) {
+                                      _selectedTaskIds.remove(todo.id);
+                                    }
+                                  });
+                                } else {
+                                  _editTodo(todo);
+                                }
+                              },
                               onDelete: () => _confirmDelete(todo),
                               onAction: (action) =>
                                   _handleTaskAction(todo, action),
@@ -714,6 +1042,17 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   );
                                 }
+                              },
+                              selectionMode: _selectionMode,
+                              selected: _selectedTaskIds.contains(todo.id),
+                              onSelectionChanged: (selected) {
+                                setState(() {
+                                  if (selected == true) {
+                                    _selectedTaskIds.add(todo.id);
+                                  } else {
+                                    _selectedTaskIds.remove(todo.id);
+                                  }
+                                });
                               },
                             ),
                           ),
@@ -776,3 +1115,15 @@ class _TaskViewChip extends StatelessWidget {
     );
   }
 }
+
+enum _BulkAction {
+  complete,
+  delete,
+  archive,
+  priority,
+  category,
+  project,
+  tags,
+}
+
+enum _AppAction { history, quickTask, matrix, productivity }

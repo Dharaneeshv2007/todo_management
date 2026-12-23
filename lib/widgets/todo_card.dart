@@ -30,6 +30,9 @@ class TodoCard extends StatelessWidget {
     required this.onCompleted,
     required this.onAction,
     required this.onPriorityChanged,
+    this.selectionMode = false,
+    this.selected = false,
+    this.onSelectionChanged,
   });
 
   final Todo todo;
@@ -40,6 +43,9 @@ class TodoCard extends StatelessWidget {
   final ValueChanged<bool?> onCompleted;
   final ValueChanged<TodoCardAction> onAction;
   final ValueChanged<TodoPriority> onPriorityChanged;
+  final bool selectionMode;
+  final bool selected;
+  final ValueChanged<bool?>? onSelectionChanged;
 
   String _date(DateTime value) => '${value.day}/${value.month}/${value.year}';
 
@@ -64,10 +70,14 @@ class TodoCard extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: ListTile(
-        leading: Checkbox(
-          value: todo.completed,
-          onChanged: todo.status == TodoStatus.cancelled ? null : onCompleted,
-        ),
+        leading: selectionMode
+            ? Checkbox(value: selected, onChanged: onSelectionChanged)
+            : Checkbox(
+                value: todo.completed,
+                onChanged: todo.status == TodoStatus.cancelled
+                    ? null
+                    : onCompleted,
+              ),
         title: Row(
           children: [
             if (todo.isPinned)
